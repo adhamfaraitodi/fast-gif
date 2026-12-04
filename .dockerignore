@@ -7,4 +7,5 @@ node_modules
 !.env.example
 tests
 README.md
+PROGRESS.md
 project_plan.md
