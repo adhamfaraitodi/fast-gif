@@ -3,11 +3,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 const TWITTER_URL_REGEX =
-  /https?:\/\/(?:www\.|mobile\.)?(?:x|twitter)\.com\/[^\s<>)"']+/gi;
+  /https?:\/\/(?:www\.|mobile\.)?(?:x|twitter)\.com\/[^\s<>)"'|]+/gi;
 const STATUS_ID_REGEX = /\/status(?:es)?\/(\d+)/i;
 const TWEET_VIDEO_ID_REGEX = /\/tweet_video\/([^/?#]+)\.mp4/i;
 
-const MAX_DURATION_SECONDS = 7;
+const MAX_INPUT_DURATION_SECONDS = 20;
+const MAX_GIF_DURATION_SECONDS = 7;
 const MAX_GIF_WIDTH = 160;
 export const MAX_GIF_BYTES = 10 * 1024 * 1024; // 10 MB Discord attachment limit
 const USER_AGENT =
@@ -24,7 +25,7 @@ export function isValidDuration(durationSeconds: number): boolean {
   return (
     Number.isFinite(durationSeconds) &&
     durationSeconds > 0 &&
-    durationSeconds <= MAX_DURATION_SECONDS
+    durationSeconds <= MAX_INPUT_DURATION_SECONDS
   );
 }
 
@@ -106,57 +107,70 @@ function resolveDirectGifUrl(url: string, gifBase: string): string | undefined {
   return tweetVideoId ? `${gifBase}/tweet_video/${tweetVideoId}.gif` : undefined;
 }
 
-function pickFxMedia(
+function pickFxMediaList(
   media: FxMedia | undefined,
   gifBase: string
-): TwitterMedia | null {
-  if (!media) return null;
-  const candidates = [...(media.videos ?? []), ...(media.all ?? [])];
-  const item = candidates.find(
-    (entry) => isVideoOrGifType(entry.type) && isHttpUrl(entry.url)
-  );
-  if (!item || !isHttpUrl(item.url)) return null;
+): TwitterMedia[] {
+  if (!media) return [];
+  // Prefer media.all first so mixed video+GIF posts preserve original post order
+  const candidates = [...(media.all ?? []), ...(media.videos ?? [])];
+  const seen = new Set<string>();
+  const results: TwitterMedia[] = [];
 
-  const isGif = isGifAsset(item.type, item.url);
-  return {
-    url: item.url,
-    duration:
-      typeof item.duration === "number" && item.duration > 0
-        ? item.duration
-        : undefined,
-    isGif,
-    gifUrl: isGif ? resolveDirectGifUrl(item.url, gifBase) : undefined,
-  };
+  for (const entry of candidates) {
+    if (!isVideoOrGifType(entry.type) || !isHttpUrl(entry.url)) continue;
+    if (seen.has(entry.url)) continue;
+    seen.add(entry.url);
+
+    const isGif = isGifAsset(entry.type, entry.url);
+    results.push({
+      url: entry.url,
+      duration:
+        typeof entry.duration === "number" && entry.duration > 0
+          ? entry.duration
+          : undefined,
+      isGif,
+      gifUrl: isGif ? resolveDirectGifUrl(entry.url, gifBase) : undefined,
+    });
+  }
+
+  return results;
 }
 
-function pickVxMedia(
+function pickVxMediaList(
   items: VxMediaItem[] | undefined,
   gifBase: string
-): TwitterMedia | null {
-  if (!items) return null;
-  const item = items.find(
-    (entry) => isVideoOrGifType(entry.type) && isHttpUrl(entry.url)
-  );
-  if (!item || !isHttpUrl(item.url)) return null;
+): TwitterMedia[] {
+  if (!items) return [];
+  const seen = new Set<string>();
+  const results: TwitterMedia[] = [];
 
-  const isGif = isGifAsset(item.type, item.url);
-  return {
-    url: item.url,
-    duration:
-      typeof item.duration_millis === "number" && item.duration_millis > 0
-        ? item.duration_millis / 1000
-        : undefined,
-    isGif,
-    gifUrl: isGif ? resolveDirectGifUrl(item.url, gifBase) : undefined,
-  };
+  for (const entry of items) {
+    if (!isVideoOrGifType(entry.type) || !isHttpUrl(entry.url)) continue;
+    if (seen.has(entry.url)) continue;
+    seen.add(entry.url);
+
+    const isGif = isGifAsset(entry.type, entry.url);
+    results.push({
+      url: entry.url,
+      duration:
+        typeof entry.duration_millis === "number" && entry.duration_millis > 0
+          ? entry.duration_millis / 1000
+          : undefined,
+      isGif,
+      gifUrl: isGif ? resolveDirectGifUrl(entry.url, gifBase) : undefined,
+    });
+  }
+
+  return results;
 }
 
 export async function fetchTwitterMedia(
   tweetUrl: string,
   endpoints: MediaEndpoints = {}
-): Promise<TwitterMedia | null> {
+): Promise<TwitterMedia[]> {
   const statusId = tweetUrl.match(STATUS_ID_REGEX)?.[1];
-  if (!statusId) return null;
+  if (!statusId) return [];
 
   const fxBase = (
     endpoints.fxBaseUrl ??
@@ -179,7 +193,7 @@ export async function fetchTwitterMedia(
     "User-Agent": USER_AGENT,
   };
 
-  // Primary: FxTwitter API (returns direct MP4 URL + duration in seconds)
+  // Primary: FxTwitter API (returns direct MP4 URLs + durations in seconds)
   try {
     const fxRes = await fetch(`${fxBase}/i/status/${statusId}`, {
       headers,
@@ -187,19 +201,21 @@ export async function fetchTwitterMedia(
     });
     if (fxRes.ok) {
       const data = (await fxRes.json()) as FxResponse;
-      const found =
-        pickFxMedia(data.tweet?.media, gifBase) ??
-        pickFxMedia(data.tweet?.quote?.media, gifBase);
-      if (found) return found;
+      const main = pickFxMediaList(data.tweet?.media, gifBase);
+      if (main.length > 0) return main;
+
+      const quoted = pickFxMediaList(data.tweet?.quote?.media, gifBase);
+      if (quoted.length > 0) return quoted;
+
       if (data.code === 200 && data.tweet) {
-        return null;
+        return [];
       }
     }
   } catch {
     // Fall through to VxTwitter backup
   }
 
-  // Fallback: VxTwitter API (returns direct MP4 URL + duration_millis)
+  // Fallback: VxTwitter API (returns direct MP4 URLs + duration_millis)
   try {
     const vxRes = await fetch(`${vxBase}/i/status/${statusId}`, {
       headers,
@@ -207,16 +223,16 @@ export async function fetchTwitterMedia(
     });
     if (vxRes.ok) {
       const data = (await vxRes.json()) as VxResponse;
-      return (
-        pickVxMedia(data.media_extended, gifBase) ??
-        pickVxMedia(data.qrt?.media_extended, gifBase)
-      );
+      const main = pickVxMediaList(data.media_extended, gifBase);
+      return main.length > 0
+        ? main
+        : pickVxMediaList(data.qrt?.media_extended, gifBase);
     }
   } catch {
-    return null;
+    return [];
   }
 
-  return null;
+  return [];
 }
 
 export async function downloadDirectGif(
@@ -320,6 +336,7 @@ export async function convertToGif(
     `[s0]palettegen=stats_mode=diff[p];` +
     `[s1][p]paletteuse=dither=bayer:bayer_scale=5`;
 
+  // -t placed before -i trims input stream read to the first 7 seconds
   const proc = Bun.spawn(
     [
       "ffmpeg",
@@ -327,7 +344,7 @@ export async function convertToGif(
       "-v",
       "error",
       "-t",
-      String(MAX_DURATION_SECONDS),
+      String(MAX_GIF_DURATION_SECONDS),
       "-i",
       inputUrlOrPath,
       "-filter_complex",

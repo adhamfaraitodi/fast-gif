@@ -1,8 +1,9 @@
 # fast-gif
 
 Discord bot (Bun + `discord.js` + FxTwitter/VxTwitter API + FFmpeg) that passively detects Twitter/X links:
-- **Twitter GIFs**: Downloads the `.gif` directly via `gif.fxtwitter.com` with file-size validation only (`<= 10 MB`, zero FFmpeg processing), falling back to FFmpeg if upstream is unavailable.
-- **Twitter Videos (`<= 7s`)**: Converts MP4 to a crisp max `160px`, `10 FPS` 2-pass custom-palette `.gif`, replies with the attachment, and cleans up temporary files.
+- **Twitter GIFs**: Downloads `.gif` assets directly via `gif.fxtwitter.com` with file-size validation only (`<= 10 MB`, zero FFmpeg processing), falling back to FFmpeg if upstream is unavailable.
+- **Twitter Videos (`<= 20s` input, auto-trimmed to first `7s`)**: Accepts videos up to `20` seconds, auto-trims to the first `7` seconds, and converts to a crisp max `160px`, `10 FPS` 2-pass custom-palette `.gif`.
+- **Multi-Asset Posts**: Extracts all video/GIF attachments in a post, processes them in parallel, batches replies under Discord's `10 MB` cap, and cleans up all temporary files.
 
 ## Local Setup
 
