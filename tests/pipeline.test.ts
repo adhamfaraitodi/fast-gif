@@ -6,6 +6,7 @@ import { join } from "node:path";
 import {
   cleanupFile,
   convertToGif,
+  downloadDirectGif,
   extractTwitterUrls,
   fetchTwitterMedia,
   getVideoDuration,
@@ -49,7 +50,7 @@ describe("Duration Validation", () => {
 });
 
 describe("FxTwitter + VxTwitter Media Extractor", () => {
-  test("extracts MP4 URL + duration from FxTwitter, falls back to VxTwitter on failure, and ignores photo tweets", async () => {
+  test("extracts video, GIF (including empty videos[] & quoted tweet), and falls back to VxTwitter", async () => {
     let fxUserAgent = "";
     let vxCalls = 0;
 
@@ -75,12 +76,48 @@ describe("FxTwitter + VxTwitter Media Extractor", () => {
           });
         }
         if (pathname === "/i/status/102") {
-          // Photo-only tweet on FxTwitter -> should return null without hitting VxTwitter
           return Response.json({
             code: 200,
             tweet: {
               media: {
                 photos: [{ url: "https://pbs.twimg.com/102.jpg" }],
+              },
+            },
+          });
+        }
+        if (pathname === "/i/status/103") {
+          // GIF only present in media.all while media.videos is []
+          return Response.json({
+            code: 200,
+            tweet: {
+              media: {
+                videos: [],
+                all: [
+                  {
+                    type: "gif",
+                    url: "https://video.twimg.com/tweet_video/AbC123.mp4",
+                    duration: 0,
+                  },
+                ],
+              },
+            },
+          });
+        }
+        if (pathname === "/i/status/104") {
+          // Quoted tweet containing a GIF
+          return Response.json({
+            code: 200,
+            tweet: {
+              quote: {
+                media: {
+                  videos: [
+                    {
+                      type: "gif",
+                      url: "https://video.twimg.com/tweet_video/QtGif99.mp4",
+                      duration: 0,
+                    },
+                  ],
+                },
               },
             },
           });
@@ -107,12 +144,12 @@ describe("FxTwitter + VxTwitter Media Extractor", () => {
           });
         }
         if (pathname === "/i/status/202") {
-          // Twitter GIF in VxTwitter has duration_millis: 0 -> duration undefined so ffprobe checks it
+          // VxTwitter may label Twitter GIFs as type:"video" with /tweet_video/ URL and duration_millis:0
           return Response.json({
             media_extended: [
               {
-                type: "gif",
-                url: "https://video.twimg.com/tweet_video/202.mp4",
+                type: "video",
+                url: "https://video.twimg.com/tweet_video/VxGif202.mp4",
                 duration_millis: 0,
               },
             ],
@@ -126,6 +163,7 @@ describe("FxTwitter + VxTwitter Media Extractor", () => {
       const endpoints = {
         fxBaseUrl: `http://127.0.0.1:${fxServer.port}`,
         vxBaseUrl: `http://127.0.0.1:${vxServer.port}`,
+        gifBaseUrl: "https://gif.fxtwitter.com",
       };
 
       const fxHit = await fetchTwitterMedia(
@@ -135,6 +173,8 @@ describe("FxTwitter + VxTwitter Media Extractor", () => {
       expect(fxHit).toEqual({
         url: "https://video.twimg.com/ext/101.mp4",
         duration: 5.4,
+        isGif: false,
+        gifUrl: undefined,
       });
       expect(fxUserAgent).toContain("fast-gif");
       expect(vxCalls).toBe(0);
@@ -146,6 +186,28 @@ describe("FxTwitter + VxTwitter Media Extractor", () => {
       expect(photoOnly).toBeNull();
       expect(vxCalls).toBe(0);
 
+      const fxGif = await fetchTwitterMedia(
+        "https://x.com/someone/status/103",
+        endpoints
+      );
+      expect(fxGif).toEqual({
+        url: "https://video.twimg.com/tweet_video/AbC123.mp4",
+        duration: undefined,
+        isGif: true,
+        gifUrl: "https://gif.fxtwitter.com/tweet_video/AbC123.gif",
+      });
+
+      const quotedGif = await fetchTwitterMedia(
+        "https://x.com/someone/status/104",
+        endpoints
+      );
+      expect(quotedGif).toEqual({
+        url: "https://video.twimg.com/tweet_video/QtGif99.mp4",
+        duration: undefined,
+        isGif: true,
+        gifUrl: "https://gif.fxtwitter.com/tweet_video/QtGif99.gif",
+      });
+
       const vxFallback = await fetchTwitterMedia(
         "https://twitter.com/someone/status/201",
         endpoints
@@ -153,6 +215,8 @@ describe("FxTwitter + VxTwitter Media Extractor", () => {
       expect(vxFallback).toEqual({
         url: "https://video.twimg.com/ext/201.mp4",
         duration: 6.2,
+        isGif: false,
+        gifUrl: undefined,
       });
       expect(vxCalls).toBe(1);
 
@@ -161,8 +225,10 @@ describe("FxTwitter + VxTwitter Media Extractor", () => {
         endpoints
       );
       expect(vxGif).toEqual({
-        url: "https://video.twimg.com/tweet_video/202.mp4",
+        url: "https://video.twimg.com/tweet_video/VxGif202.mp4",
         duration: undefined,
+        isGif: true,
+        gifUrl: "https://gif.fxtwitter.com/tweet_video/VxGif202.gif",
       });
 
       const invalidUrl = await fetchTwitterMedia(
@@ -173,6 +239,63 @@ describe("FxTwitter + VxTwitter Media Extractor", () => {
     } finally {
       fxServer.stop(true);
       vxServer.stop(true);
+    }
+  });
+});
+
+describe("Direct GIF Download & Size Check", () => {
+  test("downloads valid GIF within size limit, rejects oversized GIFs, and handles non-GIF/errors", async () => {
+    const validGifBytes = new Uint8Array([
+      0x47, 0x49, 0x46, 0x38, 0x39, 0x61, // GIF89a
+      0x01, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x3b,
+    ]);
+    const bigGifBytes = new Uint8Array(2048);
+    bigGifBytes.set(validGifBytes);
+
+    const server = Bun.serve({
+      port: 0,
+      fetch(req) {
+        const { pathname } = new URL(req.url);
+        if (pathname === "/ok.gif") {
+          return new Response(validGifBytes, {
+            headers: { "Content-Type": "image/gif" },
+          });
+        }
+        if (pathname === "/too-big.gif") {
+          return new Response(bigGifBytes, {
+            headers: { "Content-Type": "image/gif" },
+          });
+        }
+        if (pathname === "/not-a-gif.gif") {
+          return new Response("<html>error</html>", {
+            headers: { "Content-Type": "text/html" },
+          });
+        }
+        return new Response("Not found", { status: 404 });
+      },
+    });
+
+    try {
+      const base = `http://127.0.0.1:${server.port}`;
+
+      const ok = await downloadDirectGif(`${base}/ok.gif`, 1024);
+      expect(ok.status).toBe("ok");
+      if (ok.status === "ok") {
+        expect(existsSync(ok.path)).toBe(true);
+        expect(Bun.file(ok.path).size).toBe(validGifBytes.length);
+        await cleanupFile(ok.path);
+      }
+
+      const tooBig = await downloadDirectGif(`${base}/too-big.gif`, 1024);
+      expect(tooBig).toEqual({ status: "too_large" });
+
+      const notGif = await downloadDirectGif(`${base}/not-a-gif.gif`, 1024);
+      expect(notGif).toEqual({ status: "unavailable" });
+
+      const missing = await downloadDirectGif(`${base}/missing.gif`, 1024);
+      expect(missing).toEqual({ status: "unavailable" });
+    } finally {
+      server.stop(true);
     }
   });
 });

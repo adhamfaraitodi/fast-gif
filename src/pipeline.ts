@@ -5,9 +5,11 @@ import { join } from "node:path";
 const TWITTER_URL_REGEX =
   /https?:\/\/(?:www\.|mobile\.)?(?:x|twitter)\.com\/[^\s<>)"']+/gi;
 const STATUS_ID_REGEX = /\/status(?:es)?\/(\d+)/i;
+const TWEET_VIDEO_ID_REGEX = /\/tweet_video\/([^/?#]+)\.mp4/i;
 
 const MAX_DURATION_SECONDS = 7;
 const MAX_GIF_WIDTH = 160;
+export const MAX_GIF_BYTES = 10 * 1024 * 1024; // 10 MB Discord attachment limit
 const USER_AGENT =
   "fast-gif-discord-bot/1.0 (+https://github.com/adhamfaraitodi/fast-gif)";
 
@@ -29,12 +31,20 @@ export function isValidDuration(durationSeconds: number): boolean {
 export interface TwitterMedia {
   url: string;
   duration?: number;
+  isGif: boolean;
+  gifUrl?: string;
 }
 
 export interface MediaEndpoints {
   fxBaseUrl?: string;
   vxBaseUrl?: string;
+  gifBaseUrl?: string;
 }
+
+export type DirectGifResult =
+  | { status: "ok"; path: string }
+  | { status: "too_large" }
+  | { status: "unavailable" };
 
 interface FxVideoItem {
   type?: string;
@@ -42,12 +52,17 @@ interface FxVideoItem {
   duration?: number;
 }
 
+interface FxMedia {
+  videos?: FxVideoItem[];
+  all?: FxVideoItem[];
+}
+
 interface FxResponse {
   code?: number;
   tweet?: {
-    media?: {
-      videos?: FxVideoItem[];
-      all?: FxVideoItem[];
+    media?: FxMedia;
+    quote?: {
+      media?: FxMedia;
     };
   };
 }
@@ -60,6 +75,9 @@ interface VxMediaItem {
 
 interface VxResponse {
   media_extended?: VxMediaItem[];
+  qrt?: {
+    media_extended?: VxMediaItem[];
+  };
 }
 
 function isHttpUrl(value: unknown): value is string {
@@ -67,6 +85,70 @@ function isHttpUrl(value: unknown): value is string {
     typeof value === "string" &&
     (value.startsWith("https://") || value.startsWith("http://"))
   );
+}
+
+function isVideoOrGifType(type: string | undefined): boolean {
+  return type === "video" || type === "gif" || type === "animated_gif";
+}
+
+function isGifAsset(type: string | undefined, url: string): boolean {
+  return (
+    type === "gif" ||
+    type === "animated_gif" ||
+    /\/tweet_video\//i.test(url) ||
+    /\.gif(?:$|\?)/i.test(url)
+  );
+}
+
+function resolveDirectGifUrl(url: string, gifBase: string): string | undefined {
+  if (/\.gif(?:$|\?)/i.test(url)) return url;
+  const tweetVideoId = url.match(TWEET_VIDEO_ID_REGEX)?.[1];
+  return tweetVideoId ? `${gifBase}/tweet_video/${tweetVideoId}.gif` : undefined;
+}
+
+function pickFxMedia(
+  media: FxMedia | undefined,
+  gifBase: string
+): TwitterMedia | null {
+  if (!media) return null;
+  const candidates = [...(media.videos ?? []), ...(media.all ?? [])];
+  const item = candidates.find(
+    (entry) => isVideoOrGifType(entry.type) && isHttpUrl(entry.url)
+  );
+  if (!item || !isHttpUrl(item.url)) return null;
+
+  const isGif = isGifAsset(item.type, item.url);
+  return {
+    url: item.url,
+    duration:
+      typeof item.duration === "number" && item.duration > 0
+        ? item.duration
+        : undefined,
+    isGif,
+    gifUrl: isGif ? resolveDirectGifUrl(item.url, gifBase) : undefined,
+  };
+}
+
+function pickVxMedia(
+  items: VxMediaItem[] | undefined,
+  gifBase: string
+): TwitterMedia | null {
+  if (!items) return null;
+  const item = items.find(
+    (entry) => isVideoOrGifType(entry.type) && isHttpUrl(entry.url)
+  );
+  if (!item || !isHttpUrl(item.url)) return null;
+
+  const isGif = isGifAsset(item.type, item.url);
+  return {
+    url: item.url,
+    duration:
+      typeof item.duration_millis === "number" && item.duration_millis > 0
+        ? item.duration_millis / 1000
+        : undefined,
+    isGif,
+    gifUrl: isGif ? resolveDirectGifUrl(item.url, gifBase) : undefined,
+  };
 }
 
 export async function fetchTwitterMedia(
@@ -86,6 +168,11 @@ export async function fetchTwitterMedia(
     process.env.VXTWITTER_API_URL ??
     "https://api.vxtwitter.com"
   ).replace(/\/$/, "");
+  const gifBase = (
+    endpoints.gifBaseUrl ??
+    process.env.FXTWITTER_GIF_URL ??
+    "https://gif.fxtwitter.com"
+  ).replace(/\/$/, "");
 
   const headers = {
     Accept: "application/json",
@@ -100,21 +187,10 @@ export async function fetchTwitterMedia(
     });
     if (fxRes.ok) {
       const data = (await fxRes.json()) as FxResponse;
-      const candidates =
-        data.tweet?.media?.videos ?? data.tweet?.media?.all ?? [];
-      const video = candidates.find(
-        (item) =>
-          (item.type === "video" || item.type === "gif") && isHttpUrl(item.url)
-      );
-      if (video && isHttpUrl(video.url)) {
-        return {
-          url: video.url,
-          duration:
-            typeof video.duration === "number" && video.duration > 0
-              ? video.duration
-              : undefined,
-        };
-      }
+      const found =
+        pickFxMedia(data.tweet?.media, gifBase) ??
+        pickFxMedia(data.tweet?.quote?.media, gifBase);
+      if (found) return found;
       if (data.code === 200 && data.tweet) {
         return null;
       }
@@ -131,26 +207,75 @@ export async function fetchTwitterMedia(
     });
     if (vxRes.ok) {
       const data = (await vxRes.json()) as VxResponse;
-      const video = data.media_extended?.find(
-        (item) =>
-          (item.type === "video" || item.type === "gif") && isHttpUrl(item.url)
+      return (
+        pickVxMedia(data.media_extended, gifBase) ??
+        pickVxMedia(data.qrt?.media_extended, gifBase)
       );
-      if (video && isHttpUrl(video.url)) {
-        return {
-          url: video.url,
-          duration:
-            typeof video.duration_millis === "number" &&
-            video.duration_millis > 0
-              ? video.duration_millis / 1000
-              : undefined,
-        };
-      }
     }
   } catch {
     return null;
   }
 
   return null;
+}
+
+export async function downloadDirectGif(
+  gifUrl: string,
+  maxBytes = MAX_GIF_BYTES,
+  outputPath = join(tmpdir(), `fast-gif-${crypto.randomUUID()}.gif`)
+): Promise<DirectGifResult> {
+  try {
+    const res = await fetch(gifUrl, {
+      headers: { "User-Agent": USER_AGENT },
+      signal: AbortSignal.timeout(15_000),
+    });
+    if (!res.ok || !res.body) return { status: "unavailable" };
+
+    const declaredLength = Number(res.headers.get("content-length"));
+    if (Number.isFinite(declaredLength) && declaredLength > maxBytes) {
+      await res.body.cancel();
+      return { status: "too_large" };
+    }
+
+    const reader = res.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let totalBytes = 0;
+
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      totalBytes += value.byteLength;
+      if (totalBytes > maxBytes) {
+        await reader.cancel();
+        return { status: "too_large" };
+      }
+      chunks.push(value);
+    }
+
+    if (totalBytes < 6) return { status: "unavailable" };
+
+    const merged = new Uint8Array(totalBytes);
+    let offset = 0;
+    for (const chunk of chunks) {
+      merged.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+
+    // Verify GIF87a / GIF89a magic header
+    if (
+      merged[0] !== 0x47 ||
+      merged[1] !== 0x49 ||
+      merged[2] !== 0x46 ||
+      merged[3] !== 0x38
+    ) {
+      return { status: "unavailable" };
+    }
+
+    await Bun.write(outputPath, merged);
+    return { status: "ok", path: outputPath };
+  } catch {
+    return { status: "unavailable" };
+  }
 }
 
 export async function getVideoDuration(mediaUrlOrPath: string): Promise<number> {

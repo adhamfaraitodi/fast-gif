@@ -2,6 +2,7 @@ import { Client, Events, GatewayIntentBits } from "discord.js";
 import {
   cleanupFile,
   convertToGif,
+  downloadDirectGif,
   extractTwitterUrls,
   fetchTwitterMedia,
   getVideoDuration,
@@ -19,6 +20,7 @@ export interface IncomingMessage {
 
 export interface PipelineDeps {
   fetchTwitterMedia?: typeof fetchTwitterMedia;
+  downloadDirectGif?: typeof downloadDirectGif;
   getVideoDuration?: typeof getVideoDuration;
   convertToGif?: typeof convertToGif;
 }
@@ -33,6 +35,7 @@ export async function processMessage(
   if (urls.length === 0) return;
 
   const resolveMedia = deps.fetchTwitterMedia ?? fetchTwitterMedia;
+  const fetchDirectGif = deps.downloadDirectGif ?? downloadDirectGif;
   const probeDuration = deps.getVideoDuration ?? getVideoDuration;
   const makeGif = deps.convertToGif ?? convertToGif;
 
@@ -42,13 +45,26 @@ export async function processMessage(
       const media = await resolveMedia(url);
       if (!media) continue;
 
-      const duration =
-        media.duration !== undefined && media.duration > 0
-          ? media.duration
-          : await probeDuration(media.url);
-      if (!isValidDuration(duration)) continue;
+      // Twitter GIFs: download GIF directly with size check only (no ffprobe/ffmpeg)
+      if (media.isGif && media.gifUrl) {
+        const direct = await fetchDirectGif(media.gifUrl);
+        if (direct.status === "ok") {
+          gifPath = direct.path;
+        } else if (direct.status === "too_large") {
+          continue;
+        }
+      }
 
-      gifPath = await makeGif(media.url);
+      if (!gifPath) {
+        const duration =
+          media.duration !== undefined && media.duration > 0
+            ? media.duration
+            : await probeDuration(media.url);
+        if (!isValidDuration(duration)) continue;
+
+        gifPath = await makeGif(media.url);
+      }
+
       await message.reply({
         files: [gifPath],
         allowedMentions: { repliedUser: false },
