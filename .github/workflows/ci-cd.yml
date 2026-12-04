@@ -1,4 +1,4 @@
-name: CI/CD
+name: CI
 
 on:
   push:
@@ -39,20 +39,3 @@ jobs:
 
       - name: Verify production Docker build
         run: docker build -t fast-gif:ci .
-
-  deploy:
-    name: Trigger Render Deploy
-    needs: ci
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
-    env:
-      RENDER_DEPLOY_HOOK_URL: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
-    steps:
-      - name: Trigger Render Deploy Hook
-        run: |
-          if [ -z "$RENDER_DEPLOY_HOOK_URL" ]; then
-            echo "RENDER_DEPLOY_HOOK_URL secret not set; skipping webhook (relying on Render Auto-Deploy)."
-            exit 0
-          fi
-          curl -fsSL -X POST "$RENDER_DEPLOY_HOOK_URL"
-          echo "Triggered Render deployment."

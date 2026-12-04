@@ -14,13 +14,7 @@ bun test
 bun start
 ```
 
-## CI/CD & Render Deployment
+## CI/CD & Railway Deployment
 
-1. On Render (**Create a new Service** -> **New Web Service**):
-   - Connect `adhamfaraitodi/fast-gif` (`main` branch).
-   - **Language / Runtime**: `Docker`.
-   - **Instance Type**: `Free`.
-   - **Environment Variables**: set `DISCORD_TOKEN` (no extra media server needed).
-2. Gate deploys on GitHub Actions (`.github/workflows/ci-cd.yml`):
-   - **Option A (Zero-secret)**: In Render Web Service **Settings** -> set **Auto-Deploy** to **After CI checks pass**.
-   - **Option B (Deploy Hook)**: Set Render **Auto-Deploy** to **Off**, copy the **Deploy Hook** URL from Render **Settings**, and add it to GitHub repo **Settings -> Secrets and variables -> Actions** as `RENDER_DEPLOY_HOOK_URL`.
+- **CI (GitHub Actions)**: `.github/workflows/ci-cd.yml` runs on every push/PR to `main` to verify `bun run typecheck`, `bun test`, and `docker build`.
+- **CD (Railway)**: Connected directly to `adhamfaraitodi/fast-gif` (`main`) using the root `Dockerfile` with `DISCORD_TOKEN` set in **Variables**. Enable **Wait for CI** in Railway Service Settings so deployments only trigger after GitHub Actions passes.
