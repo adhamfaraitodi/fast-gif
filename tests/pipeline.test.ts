@@ -179,35 +179,45 @@ describe("FxTwitter + VxTwitter Media Extractor", () => {
 
 describe("FFmpeg & FFprobe Execution", () => {
   const sampleMp4 = join(tmpdir(), `fast-gif-fixture-${process.pid}.mp4`);
+  const narrowMp4 = join(tmpdir(), `fast-gif-narrow-${process.pid}.mp4`);
   const expectedGif = join(tmpdir(), `fast-gif-output-${process.pid}.gif`);
+  const narrowGif = join(tmpdir(), `fast-gif-narrow-out-${process.pid}.gif`);
 
   beforeAll(async () => {
-    const proc = Bun.spawn([
-      "ffmpeg",
-      "-y",
-      "-v",
-      "error",
-      "-f",
-      "lavfi",
-      "-i",
-      "color=c=dodgerblue:s=512x288:d=1.5:r=15",
-      "-c:v",
-      "libx264",
-      "-pix_fmt",
-      "yuv420p",
-      sampleMp4,
+    const gen = async (size: string, out: string) => {
+      const proc = Bun.spawn([
+        "ffmpeg",
+        "-y",
+        "-v",
+        "error",
+        "-f",
+        "lavfi",
+        "-i",
+        `color=c=black:s=${size}:d=1.5:r=15`,
+        "-c:v",
+        "libx264",
+        "-pix_fmt",
+        "yuv420p",
+        out,
+      ]);
+      if ((await proc.exited) !== 0) {
+        throw new Error(`Failed to generate fixture MP4 (${size})`);
+      }
+    };
+    await Promise.all([
+      gen("512x288", sampleMp4),
+      gen("120x90", narrowMp4),
     ]);
-    if ((await proc.exited) !== 0) {
-      throw new Error("Failed to generate fixture MP4");
-    }
   });
 
   afterAll(async () => {
     await rm(sampleMp4, { force: true });
+    await rm(narrowMp4, { force: true });
     await rm(expectedGif, { force: true });
+    await rm(narrowGif, { force: true });
   });
 
-  test("reads duration via ffprobe, converts MP4 to 256px GIF via ffmpeg, and cleans up", async () => {
+  test("reads duration via ffprobe, converts MP4 to max-160px palette GIF via ffmpeg, and cleans up", async () => {
     const duration = await getVideoDuration(sampleMp4);
     expect(duration).toBeGreaterThan(1.2);
     expect(duration).toBeLessThanOrEqual(1.8);
@@ -220,9 +230,17 @@ describe("FFmpeg & FFprobe Execution", () => {
     const header = new TextDecoder().decode(bytes.subarray(0, 6));
     const width = bytes[6]! | (bytes[7]! << 8);
     expect(header).toBe("GIF89a");
-    expect(width).toBe(256);
+    expect(width).toBe(160);
 
     await cleanupFile(expectedGif);
     expect(existsSync(expectedGif)).toBe(false);
+  });
+
+  test("does not upscale videos narrower than 160px", async () => {
+    await convertToGif(narrowMp4, narrowGif);
+    const bytes = await Bun.file(narrowGif).bytes();
+    const width = bytes[6]! | (bytes[7]! << 8);
+    expect(width).toBe(120);
+    await cleanupFile(narrowGif);
   });
 });

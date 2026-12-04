@@ -1,6 +1,6 @@
 # fast-gif
 
-Discord bot (Bun + `discord.js` + FxTwitter/VxTwitter API + FFmpeg) that passively detects Twitter/X links, checks if video duration is `<= 7s`, converts it to a `256px` 10 FPS `.gif`, replies with the attachment, and cleans up temporary files.
+Discord bot (Bun + `discord.js` + FxTwitter/VxTwitter API + FFmpeg) that passively detects Twitter/X links, checks if video duration is `<= 7s`, converts it to a max `160px` 10 FPS custom-palette `.gif`, replies with the attachment, and cleans up temporary files.
 
 ## Local Setup
 

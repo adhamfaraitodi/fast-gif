@@ -121,7 +121,7 @@ describe("Performance Benchmarks", () => {
     expect(ignoredMsgMs).toBeLessThan(200);
   });
 
-  test("7s 720p@30fps HTTP stream -> 256px@10fps GIF meets latency, size, and 512MB RAM budgets", async () => {
+  test("7s 720p@30fps HTTP stream -> max-160px@10fps palette GIF meets latency, size, and RAM budgets", async () => {
     Bun.gc(true);
     const memBefore = process.memoryUsage();
 
@@ -162,10 +162,10 @@ describe("Performance Benchmarks", () => {
     console.table({
       "FxTwitter extract + duration (HTTP)": { Value: `${extractMs.toFixed(2)} ms`, Budget: "< 500 ms" },
       "ffprobe fallback (7s 720p HTTP)": { Value: `${probeMs.toFixed(2)} ms`, Budget: "< 3000 ms" },
-      "ffmpeg convert (7s 720p -> 256px GIF)": { Value: `${convertMs.toFixed(2)} ms`, Budget: "< 8000 ms" },
+      "ffmpeg 2-pass palette (7s 720p -> 160px GIF)": { Value: `${convertMs.toFixed(2)} ms`, Budget: "< 8000 ms" },
       "Fast-path pipeline (no ffprobe needed)": { Value: `${fastPathMs.toFixed(2)} ms`, Budget: "< 8500 ms" },
       "Output GIF size": { Value: `${gifSizeKb.toFixed(1)} KB`, Budget: "< 10240 KB (Discord 10MB)" },
-      "Bun Peak RSS": { Value: `${rssMb.toFixed(1)} MB`, Budget: "< 256 MB (Render Free 512MB)" },
+      "Bun Peak RSS": { Value: `${rssMb.toFixed(1)} MB`, Budget: "< 256 MB" },
       "Bun Heap Used": { Value: `${heapUsedMb.toFixed(2)} MB`, Budget: "< 64 MB" },
       "Post-GC Heap Delta": { Value: `${heapDeltaMb.toFixed(2)} MB`, Budget: "< 5 MB" },
     });

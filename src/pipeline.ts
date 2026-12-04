@@ -7,6 +7,7 @@ const TWITTER_URL_REGEX =
 const STATUS_ID_REGEX = /\/status(?:es)?\/(\d+)/i;
 
 const MAX_DURATION_SECONDS = 7;
+const MAX_GIF_WIDTH = 160;
 const USER_AGENT =
   "fast-gif-discord-bot/1.0 (+https://github.com/adhamfaraitodi/fast-gif)";
 
@@ -189,6 +190,11 @@ export async function convertToGif(
   inputUrlOrPath: string,
   outputPath = join(tmpdir(), `fast-gif-${crypto.randomUUID()}.gif`)
 ): Promise<string> {
+  const complexFilter =
+    `fps=10,scale=min(${MAX_GIF_WIDTH}\\,iw):-1:flags=lanczos,split[s0][s1];` +
+    `[s0]palettegen=stats_mode=diff[p];` +
+    `[s1][p]paletteuse=dither=bayer:bayer_scale=5`;
+
   const proc = Bun.spawn(
     [
       "ffmpeg",
@@ -199,8 +205,8 @@ export async function convertToGif(
       String(MAX_DURATION_SECONDS),
       "-i",
       inputUrlOrPath,
-      "-vf",
-      "fps=10,scale=256:-1:flags=lanczos",
+      "-filter_complex",
+      complexFilter,
       "-loop",
       "0",
       outputPath,
