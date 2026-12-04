@@ -7,7 +7,7 @@ import {
   cleanupFile,
   convertToGif,
   extractTwitterUrls,
-  fetchCobaltMp4Url,
+  fetchTwitterMedia,
   getVideoDuration,
   isValidDuration,
 } from "../src/pipeline";
@@ -48,57 +48,138 @@ describe("Duration Validation", () => {
   });
 });
 
-describe("Cobalt API Extractor", () => {
-  test("extracts direct MP4 URL from redirect/tunnel and picker responses", async () => {
-    let receivedHeaders: Headers | undefined;
-    let receivedBody: Record<string, unknown> | undefined;
+describe("FxTwitter + VxTwitter Media Extractor", () => {
+  test("extracts MP4 URL + duration from FxTwitter, falls back to VxTwitter on failure, and ignores photo tweets", async () => {
+    let fxUserAgent = "";
+    let vxCalls = 0;
 
-    const server = Bun.serve({
+    const fxServer = Bun.serve({
       port: 0,
-      async fetch(req) {
-        receivedHeaders = req.headers;
-        receivedBody = (await req.json()) as Record<string, unknown>;
-        if (receivedBody.url === "https://x.com/u/status/1") {
+      fetch(req) {
+        fxUserAgent = req.headers.get("user-agent") ?? "";
+        const { pathname } = new URL(req.url);
+        if (pathname === "/i/status/101") {
           return Response.json({
-            status: "redirect",
-            url: "https://video.twimg.com/ext/1.mp4",
+            code: 200,
+            tweet: {
+              media: {
+                videos: [
+                  {
+                    type: "video",
+                    url: "https://video.twimg.com/ext/101.mp4",
+                    duration: 5.4,
+                  },
+                ],
+              },
+            },
           });
         }
-        if (receivedBody.url === "https://x.com/u/status/2") {
+        if (pathname === "/i/status/102") {
+          // Photo-only tweet on FxTwitter -> should return null without hitting VxTwitter
           return Response.json({
-            status: "picker",
-            picker: [
-              { type: "photo", url: "https://pbs.twimg.com/1.jpg" },
-              { type: "video", url: "https://video.twimg.com/ext/2.mp4" },
+            code: 200,
+            tweet: {
+              media: {
+                photos: [{ url: "https://pbs.twimg.com/102.jpg" }],
+              },
+            },
+          });
+        }
+        return new Response("Upstream error", { status: 502 });
+      },
+    });
+
+    const vxServer = Bun.serve({
+      port: 0,
+      fetch(req) {
+        vxCalls++;
+        const { pathname } = new URL(req.url);
+        if (pathname === "/i/status/201") {
+          return Response.json({
+            media_extended: [
+              { type: "image", url: "https://pbs.twimg.com/201.jpg" },
+              {
+                type: "video",
+                url: "https://video.twimg.com/ext/201.mp4",
+                duration_millis: 6200,
+              },
             ],
           });
         }
-        return Response.json({ status: "error" }, { status: 400 });
+        if (pathname === "/i/status/202") {
+          // Twitter GIF in VxTwitter has duration_millis: 0 -> duration undefined so ffprobe checks it
+          return Response.json({
+            media_extended: [
+              {
+                type: "gif",
+                url: "https://video.twimg.com/tweet_video/202.mp4",
+                duration_millis: 0,
+              },
+            ],
+          });
+        }
+        return Response.json({}, { status: 404 });
       },
     });
 
     try {
-      const baseUrl = `http://127.0.0.1:${server.port}/`;
+      const endpoints = {
+        fxBaseUrl: `http://127.0.0.1:${fxServer.port}`,
+        vxBaseUrl: `http://127.0.0.1:${vxServer.port}`,
+      };
 
-      const direct = await fetchCobaltMp4Url("https://x.com/u/status/1", baseUrl);
-      expect(direct).toBe("https://video.twimg.com/ext/1.mp4");
-      expect(receivedHeaders?.get("accept")).toBe("application/json");
-      expect(receivedBody?.convertGif).toBe(false);
+      const fxHit = await fetchTwitterMedia(
+        "https://x.com/someone/status/101?s=20",
+        endpoints
+      );
+      expect(fxHit).toEqual({
+        url: "https://video.twimg.com/ext/101.mp4",
+        duration: 5.4,
+      });
+      expect(fxUserAgent).toContain("fast-gif");
+      expect(vxCalls).toBe(0);
 
-      const picked = await fetchCobaltMp4Url("https://x.com/u/status/2", baseUrl);
-      expect(picked).toBe("https://video.twimg.com/ext/2.mp4");
+      const photoOnly = await fetchTwitterMedia(
+        "https://x.com/someone/status/102",
+        endpoints
+      );
+      expect(photoOnly).toBeNull();
+      expect(vxCalls).toBe(0);
 
-      const failed = await fetchCobaltMp4Url("https://x.com/u/status/3", baseUrl);
-      expect(failed).toBeNull();
+      const vxFallback = await fetchTwitterMedia(
+        "https://twitter.com/someone/status/201",
+        endpoints
+      );
+      expect(vxFallback).toEqual({
+        url: "https://video.twimg.com/ext/201.mp4",
+        duration: 6.2,
+      });
+      expect(vxCalls).toBe(1);
+
+      const vxGif = await fetchTwitterMedia(
+        "https://x.com/i/status/202",
+        endpoints
+      );
+      expect(vxGif).toEqual({
+        url: "https://video.twimg.com/tweet_video/202.mp4",
+        duration: undefined,
+      });
+
+      const invalidUrl = await fetchTwitterMedia(
+        "https://x.com/home",
+        endpoints
+      );
+      expect(invalidUrl).toBeNull();
     } finally {
-      server.stop(true);
+      fxServer.stop(true);
+      vxServer.stop(true);
     }
   });
 });
 
 describe("FFmpeg & FFprobe Execution", () => {
-  const sampleMp4 = join(tmpdir(), `fast-gif-fixture-${ process.pid }.mp4`);
-  const expectedGif = join(tmpdir(), `fast-gif-output-${ process.pid }.gif`);
+  const sampleMp4 = join(tmpdir(), `fast-gif-fixture-${process.pid}.mp4`);
+  const expectedGif = join(tmpdir(), `fast-gif-output-${process.pid}.gif`);
 
   beforeAll(async () => {
     const proc = Bun.spawn([

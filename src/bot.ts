@@ -3,7 +3,7 @@ import {
   cleanupFile,
   convertToGif,
   extractTwitterUrls,
-  fetchCobaltMp4Url,
+  fetchTwitterMedia,
   getVideoDuration,
   isValidDuration,
 } from "./pipeline";
@@ -18,7 +18,7 @@ export interface IncomingMessage {
 }
 
 export interface PipelineDeps {
-  fetchCobaltMp4Url?: typeof fetchCobaltMp4Url;
+  fetchTwitterMedia?: typeof fetchTwitterMedia;
   getVideoDuration?: typeof getVideoDuration;
   convertToGif?: typeof convertToGif;
 }
@@ -32,20 +32,23 @@ export async function processMessage(
   const urls = extractTwitterUrls(message.content);
   if (urls.length === 0) return;
 
-  const resolveMp4 = deps.fetchCobaltMp4Url ?? fetchCobaltMp4Url;
+  const resolveMedia = deps.fetchTwitterMedia ?? fetchTwitterMedia;
   const probeDuration = deps.getVideoDuration ?? getVideoDuration;
   const makeGif = deps.convertToGif ?? convertToGif;
 
   for (const url of urls) {
     let gifPath: string | null = null;
     try {
-      const mp4Url = await resolveMp4(url);
-      if (!mp4Url) continue;
+      const media = await resolveMedia(url);
+      if (!media) continue;
 
-      const duration = await probeDuration(mp4Url);
+      const duration =
+        media.duration !== undefined && media.duration > 0
+          ? media.duration
+          : await probeDuration(media.url);
       if (!isValidDuration(duration)) continue;
 
-      gifPath = await makeGif(mp4Url);
+      gifPath = await makeGif(media.url);
       await message.reply({
         files: [gifPath],
         allowedMentions: { repliedUser: false },

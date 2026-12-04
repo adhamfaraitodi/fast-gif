@@ -4,8 +4,11 @@ import { join } from "node:path";
 
 const TWITTER_URL_REGEX =
   /https?:\/\/(?:www\.|mobile\.)?(?:x|twitter)\.com\/[^\s<>)"']+/gi;
+const STATUS_ID_REGEX = /\/status(?:es)?\/(\d+)/i;
 
 const MAX_DURATION_SECONDS = 7;
+const USER_AGENT =
+  "fast-gif-discord-bot/1.0 (+https://github.com/adhamfaraitodi/fast-gif)";
 
 export function extractTwitterUrls(text: string): string[] {
   const matches = text.match(TWITTER_URL_REGEX);
@@ -22,15 +25,40 @@ export function isValidDuration(durationSeconds: number): boolean {
   );
 }
 
-interface CobaltPickerItem {
-  type?: string;
-  url?: string;
+export interface TwitterMedia {
+  url: string;
+  duration?: number;
 }
 
-interface CobaltResponse {
-  status?: string;
+export interface MediaEndpoints {
+  fxBaseUrl?: string;
+  vxBaseUrl?: string;
+}
+
+interface FxVideoItem {
+  type?: string;
   url?: string;
-  picker?: CobaltPickerItem[];
+  duration?: number;
+}
+
+interface FxResponse {
+  code?: number;
+  tweet?: {
+    media?: {
+      videos?: FxVideoItem[];
+      all?: FxVideoItem[];
+    };
+  };
+}
+
+interface VxMediaItem {
+  type?: string;
+  url?: string;
+  duration_millis?: number;
+}
+
+interface VxResponse {
+  media_extended?: VxMediaItem[];
 }
 
 function isHttpUrl(value: unknown): value is string {
@@ -40,42 +68,85 @@ function isHttpUrl(value: unknown): value is string {
   );
 }
 
-export async function fetchCobaltMp4Url(
+export async function fetchTwitterMedia(
   tweetUrl: string,
-  apiUrl = process.env.COBALT_API_URL ?? "https://api.cobalt.tools/",
-  apiKey = process.env.COBALT_API_KEY
-): Promise<string | null> {
-  const headers: Record<string, string> = {
+  endpoints: MediaEndpoints = {}
+): Promise<TwitterMedia | null> {
+  const statusId = tweetUrl.match(STATUS_ID_REGEX)?.[1];
+  if (!statusId) return null;
+
+  const fxBase = (
+    endpoints.fxBaseUrl ??
+    process.env.FXTWITTER_API_URL ??
+    "https://api.fxtwitter.com"
+  ).replace(/\/$/, "");
+  const vxBase = (
+    endpoints.vxBaseUrl ??
+    process.env.VXTWITTER_API_URL ??
+    "https://api.vxtwitter.com"
+  ).replace(/\/$/, "");
+
+  const headers = {
     Accept: "application/json",
-    "Content-Type": "application/json",
+    "User-Agent": USER_AGENT,
   };
-  if (apiKey) {
-    headers.Authorization = `Api-Key ${apiKey}`;
+
+  // Primary: FxTwitter API (returns direct MP4 URL + duration in seconds)
+  try {
+    const fxRes = await fetch(`${fxBase}/i/status/${statusId}`, {
+      headers,
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (fxRes.ok) {
+      const data = (await fxRes.json()) as FxResponse;
+      const candidates =
+        data.tweet?.media?.videos ?? data.tweet?.media?.all ?? [];
+      const video = candidates.find(
+        (item) =>
+          (item.type === "video" || item.type === "gif") && isHttpUrl(item.url)
+      );
+      if (video && isHttpUrl(video.url)) {
+        return {
+          url: video.url,
+          duration:
+            typeof video.duration === "number" && video.duration > 0
+              ? video.duration
+              : undefined,
+        };
+      }
+      if (data.code === 200 && data.tweet) {
+        return null;
+      }
+    }
+  } catch {
+    // Fall through to VxTwitter backup
   }
 
-  const res = await fetch(apiUrl, {
-    method: "POST",
-    headers,
-    body: JSON.stringify({ url: tweetUrl, convertGif: false }),
-    signal: AbortSignal.timeout(15_000),
-  });
-
-  if (!res.ok) return null;
-
-  const data = (await res.json()) as CobaltResponse;
-  if (
-    (data.status === "redirect" || data.status === "tunnel") &&
-    isHttpUrl(data.url)
-  ) {
-    return data.url;
-  }
-
-  if (data.status === "picker" && Array.isArray(data.picker)) {
-    const media = data.picker.find(
-      (item) =>
-        (item.type === "video" || item.type === "gif") && isHttpUrl(item.url)
-    );
-    return media?.url ?? null;
+  // Fallback: VxTwitter API (returns direct MP4 URL + duration_millis)
+  try {
+    const vxRes = await fetch(`${vxBase}/i/status/${statusId}`, {
+      headers,
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (vxRes.ok) {
+      const data = (await vxRes.json()) as VxResponse;
+      const video = data.media_extended?.find(
+        (item) =>
+          (item.type === "video" || item.type === "gif") && isHttpUrl(item.url)
+      );
+      if (video && isHttpUrl(video.url)) {
+        return {
+          url: video.url,
+          duration:
+            typeof video.duration_millis === "number" &&
+            video.duration_millis > 0
+              ? video.duration_millis / 1000
+              : undefined,
+        };
+      }
+    }
+  } catch {
+    return null;
   }
 
   return null;

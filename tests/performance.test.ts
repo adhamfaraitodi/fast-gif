@@ -8,7 +8,7 @@ import {
   cleanupFile,
   convertToGif,
   extractTwitterUrls,
-  fetchCobaltMp4Url,
+  fetchTwitterMedia,
   getVideoDuration,
 } from "../src/pipeline";
 
@@ -42,12 +42,22 @@ describe("Performance Benchmarks", () => {
 
     server = Bun.serve({
       port: 0,
-      async fetch(req) {
+      fetch(req) {
         const url = new URL(req.url);
-        if (req.method === "POST" && url.pathname === "/") {
+        if (url.pathname.startsWith("/i/status/")) {
           return Response.json({
-            status: "redirect",
-            url: `http://127.0.0.1:${server.port}/video.mp4`,
+            code: 200,
+            tweet: {
+              media: {
+                videos: [
+                  {
+                    type: "video",
+                    url: `http://127.0.0.1:${server.port}/video.mp4`,
+                    duration: 7.0,
+                  },
+                ],
+              },
+            },
           });
         }
         if (url.pathname === "/video.mp4") {
@@ -58,7 +68,7 @@ describe("Performance Benchmarks", () => {
         return new Response("Not found", { status: 404 });
       },
     });
-    apiUrl = `http://127.0.0.1:${server.port}/`;
+    apiUrl = `http://127.0.0.1:${server.port}`;
   });
 
   afterAll(async () => {
@@ -115,18 +125,22 @@ describe("Performance Benchmarks", () => {
     Bun.gc(true);
     const memBefore = process.memoryUsage();
 
-    const tCobalt = performance.now();
-    const mp4Url = await fetchCobaltMp4Url("https://x.com/u/status/999", apiUrl);
-    const cobaltMs = performance.now() - tCobalt;
-    expect(mp4Url).not.toBeNull();
+    const tExtract = performance.now();
+    const media = await fetchTwitterMedia("https://x.com/u/status/999", {
+      fxBaseUrl: apiUrl,
+      vxBaseUrl: apiUrl,
+    });
+    const extractMs = performance.now() - tExtract;
+    expect(media).not.toBeNull();
+    expect(media?.duration).toBe(7.0);
 
     const tProbe = performance.now();
-    const duration = await getVideoDuration(mp4Url!);
+    const probedDuration = await getVideoDuration(media!.url);
     const probeMs = performance.now() - tProbe;
-    expect(duration).toBeCloseTo(7, 0);
+    expect(probedDuration).toBeCloseTo(7, 0);
 
     const tConvert = performance.now();
-    const gifPath = await convertToGif(mp4Url!);
+    const gifPath = await convertToGif(media!.url);
     const convertMs = performance.now() - tConvert;
 
     const gifSizeBytes = Bun.file(gifPath).size;
@@ -138,17 +152,18 @@ describe("Performance Benchmarks", () => {
     Bun.gc(true);
     const memAfter = process.memoryUsage();
 
-    const totalPipelineMs = cobaltMs + probeMs + convertMs;
+    // Fast-path skips ffprobe when FxTwitter returns duration directly!
+    const fastPathMs = extractMs + convertMs;
     const rssMb = memPeak.rss / (1024 * 1024);
     const heapUsedMb = memPeak.heapUsed / (1024 * 1024);
     const heapDeltaMb = (memAfter.heapUsed - memBefore.heapUsed) / (1024 * 1024);
     const gifSizeKb = gifSizeBytes / 1024;
 
     console.table({
-      "Cobalt extract (local HTTP)": { Value: `${cobaltMs.toFixed(2)} ms`, Budget: "< 500 ms" },
-      "ffprobe duration (7s 720p HTTP)": { Value: `${probeMs.toFixed(2)} ms`, Budget: "< 3000 ms" },
+      "FxTwitter extract + duration (HTTP)": { Value: `${extractMs.toFixed(2)} ms`, Budget: "< 500 ms" },
+      "ffprobe fallback (7s 720p HTTP)": { Value: `${probeMs.toFixed(2)} ms`, Budget: "< 3000 ms" },
       "ffmpeg convert (7s 720p -> 256px GIF)": { Value: `${convertMs.toFixed(2)} ms`, Budget: "< 8000 ms" },
-      "Total local pipeline": { Value: `${totalPipelineMs.toFixed(2)} ms`, Budget: "< 10000 ms" },
+      "Fast-path pipeline (no ffprobe needed)": { Value: `${fastPathMs.toFixed(2)} ms`, Budget: "< 8500 ms" },
       "Output GIF size": { Value: `${gifSizeKb.toFixed(1)} KB`, Budget: "< 10240 KB (Discord 10MB)" },
       "Bun Peak RSS": { Value: `${rssMb.toFixed(1)} MB`, Budget: "< 256 MB (Render Free 512MB)" },
       "Bun Heap Used": { Value: `${heapUsedMb.toFixed(2)} MB`, Budget: "< 64 MB" },
@@ -157,10 +172,10 @@ describe("Performance Benchmarks", () => {
 
     expect(probeMs).toBeLessThan(3000);
     expect(convertMs).toBeLessThan(8000);
-    expect(totalPipelineMs).toBeLessThan(10_000);
+    expect(fastPathMs).toBeLessThan(8500);
     expect(gifSizeBytes).toBeGreaterThan(0);
-    expect(gifSizeBytes).toBeLessThan(10 * 1024 * 1024); // Discord 10MB attachment limit
-    expect(rssMb).toBeLessThan(256); // Well under Render Free Tier 512MB RAM limit
-    expect(heapDeltaMb).toBeLessThan(5); // No JS memory leak
+    expect(gifSizeBytes).toBeLessThan(10 * 1024 * 1024);
+    expect(rssMb).toBeLessThan(256);
+    expect(heapDeltaMb).toBeLessThan(5);
   });
 });
