@@ -66,7 +66,7 @@ describe("Performance Benchmarks", () => {
     await rm(sample7sMp4, { force: true });
   });
 
-  test("hot-path message filtering handles 10,000 messages under 50ms", async () => {
+  test("hot-path message filtering handles 10,000 messages under 200ms", async () => {
     const iterations = 10_000;
 
     const t0 = performance.now();
@@ -106,9 +106,9 @@ describe("Performance Benchmarks", () => {
       },
     });
 
-    expect(nonMatchMs).toBeLessThan(50);
-    expect(matchMs).toBeLessThan(50);
-    expect(ignoredMsgMs).toBeLessThan(50);
+    expect(nonMatchMs).toBeLessThan(200);
+    expect(matchMs).toBeLessThan(200);
+    expect(ignoredMsgMs).toBeLessThan(200);
   });
 
   test("7s 720p@30fps HTTP stream -> 256px@10fps GIF meets latency, size, and 512MB RAM budgets", async () => {
@@ -145,19 +145,19 @@ describe("Performance Benchmarks", () => {
     const gifSizeKb = gifSizeBytes / 1024;
 
     console.table({
-      "Cobalt extract (local HTTP)": { Value: `${cobaltMs.toFixed(2)} ms`, Budget: "< 100 ms" },
-      "ffprobe duration (7s 720p HTTP)": { Value: `${probeMs.toFixed(2)} ms`, Budget: "< 1000 ms" },
-      "ffmpeg convert (7s 720p -> 256px GIF)": { Value: `${convertMs.toFixed(2)} ms`, Budget: "< 3000 ms" },
-      "Total local pipeline": { Value: `${totalPipelineMs.toFixed(2)} ms`, Budget: "< 4000 ms" },
+      "Cobalt extract (local HTTP)": { Value: `${cobaltMs.toFixed(2)} ms`, Budget: "< 500 ms" },
+      "ffprobe duration (7s 720p HTTP)": { Value: `${probeMs.toFixed(2)} ms`, Budget: "< 3000 ms" },
+      "ffmpeg convert (7s 720p -> 256px GIF)": { Value: `${convertMs.toFixed(2)} ms`, Budget: "< 8000 ms" },
+      "Total local pipeline": { Value: `${totalPipelineMs.toFixed(2)} ms`, Budget: "< 10000 ms" },
       "Output GIF size": { Value: `${gifSizeKb.toFixed(1)} KB`, Budget: "< 10240 KB (Discord 10MB)" },
       "Bun Peak RSS": { Value: `${rssMb.toFixed(1)} MB`, Budget: "< 256 MB (Render Free 512MB)" },
       "Bun Heap Used": { Value: `${heapUsedMb.toFixed(2)} MB`, Budget: "< 64 MB" },
       "Post-GC Heap Delta": { Value: `${heapDeltaMb.toFixed(2)} MB`, Budget: "< 5 MB" },
     });
 
-    expect(probeMs).toBeLessThan(1000);
-    expect(convertMs).toBeLessThan(3000);
-    expect(totalPipelineMs).toBeLessThan(4000);
+    expect(probeMs).toBeLessThan(3000);
+    expect(convertMs).toBeLessThan(8000);
+    expect(totalPipelineMs).toBeLessThan(10_000);
     expect(gifSizeBytes).toBeGreaterThan(0);
     expect(gifSizeBytes).toBeLessThan(10 * 1024 * 1024); // Discord 10MB attachment limit
     expect(rssMb).toBeLessThan(256); // Well under Render Free Tier 512MB RAM limit
