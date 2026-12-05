@@ -4,12 +4,15 @@ import { rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  MAX_UPLOAD_ATTACHMENTS,
+  MAX_UPLOAD_DURATION_SECONDS,
   cleanupFile,
   convertImageToGif,
   convertToGif,
   downloadDirectGif,
   extractSupportedUrls,
   extractTwitterUrls,
+  extractUploadedMedia,
   fetchMediaFromUrl,
   fetchTikTokMedia,
   fetchTwitterMedia,
@@ -64,13 +67,19 @@ describe("URL Regex Extraction (Twitter/X & TikTok only)", () => {
   });
 });
 
-describe("Duration Validation (<= 25s input)", () => {
-  test("accepts positive durations up to exact 25.0s boundary", () => {
+describe("Duration Validation (<= 25s link input, <= 20s user upload)", () => {
+  test("accepts positive durations up to exact 25.0s for links and 20.0s for user uploads", () => {
     expect(isValidDuration(0.05)).toBe(true);
     expect(isValidDuration(8.0)).toBe(true);
     expect(isValidDuration(20.0)).toBe(true);
     expect(isValidDuration(24.999)).toBe(true);
     expect(isValidDuration(25)).toBe(true);
+
+    expect(MAX_UPLOAD_DURATION_SECONDS).toBe(20);
+    expect(isValidDuration(19.99, MAX_UPLOAD_DURATION_SECONDS)).toBe(true);
+    expect(isValidDuration(20, MAX_UPLOAD_DURATION_SECONDS)).toBe(true);
+    expect(isValidDuration(20.001, MAX_UPLOAD_DURATION_SECONDS)).toBe(false);
+    expect(isValidDuration(24, MAX_UPLOAD_DURATION_SECONDS)).toBe(false);
   });
 
   test("rejects > 25s, zero, negative, NaN, and Infinity", () => {
@@ -83,6 +92,74 @@ describe("Duration Validation (<= 25s input)", () => {
     expect(isValidDuration(Number.NaN)).toBe(false);
     expect(isValidDuration(Number.POSITIVE_INFINITY)).toBe(false);
     expect(isValidDuration(Number.NEGATIVE_INFINITY)).toBe(false);
+  });
+});
+
+describe("User Uploaded Attachment Extraction (Max 4 Media Items)", () => {
+  test("classifies images, GIFs, and videos (MIME + extension fallback), ignores non-media, and caps at 4", () => {
+    expect(MAX_UPLOAD_ATTACHMENTS).toBe(4);
+
+    const parsed = extractUploadedMedia([
+      { url: "https://cdn.discordapp.com/attachments/1/doc.pdf", contentType: "application/pdf" },
+      { url: "https://cdn.discordapp.com/attachments/1/song.mp3", contentType: "audio/mpeg" },
+      { url: "https://cdn.discordapp.com/attachments/1/icon.svg", contentType: "image/svg+xml" },
+      { url: "file:///etc/passwd", contentType: "image/png" },
+      {
+        url: "https://cdn.discordapp.com/attachments/1/pic.png?ex=1",
+        contentType: "image/png",
+      },
+      {
+        url: "https://cdn.discordapp.com/attachments/1/anim.gif",
+        contentType: "image/gif",
+      },
+      {
+        url: "https://cdn.discordapp.com/attachments/1/clip.mov",
+        contentType: "video/quicktime; charset=binary",
+        duration: 14.5,
+      },
+      {
+        // Mobile upload missing MIME -> falls back to filename extension
+        url: "https://cdn.discordapp.com/attachments/1/unknown_blob",
+        contentType: "application/octet-stream",
+        name: "photo4.webp",
+      },
+      {
+        // 5th valid media item -> must be ignored due to max 4 cap!
+        url: "https://cdn.discordapp.com/attachments/1/extra5.jpg",
+        contentType: "image/jpeg",
+      },
+      {
+        // 6th valid media item -> must also be ignored!
+        url: "https://cdn.discordapp.com/attachments/1/extra6.mp4",
+        contentType: "video/mp4",
+        duration: 5,
+      },
+    ]);
+
+    expect(parsed).toEqual([
+      {
+        url: "https://cdn.discordapp.com/attachments/1/pic.png?ex=1",
+        isGif: false,
+        isImage: true,
+      },
+      {
+        url: "https://cdn.discordapp.com/attachments/1/anim.gif",
+        isGif: true,
+        isImage: false,
+        gifUrl: "https://cdn.discordapp.com/attachments/1/anim.gif",
+      },
+      {
+        url: "https://cdn.discordapp.com/attachments/1/clip.mov",
+        duration: 14.5,
+        isGif: false,
+        isImage: false,
+      },
+      {
+        url: "https://cdn.discordapp.com/attachments/1/unknown_blob",
+        isGif: false,
+        isImage: true,
+      },
+    ]);
   });
 });
 
@@ -395,7 +472,6 @@ describe("TikTok Extractor & Unified Router", () => {
         await fetchTikTokMedia("https://vt.tiktok.com/fail/", tikApi)
       ).toEqual([]);
 
-      // Tenor & Klipy must return [] in unified router
       expect(
         await fetchMediaFromUrl("https://tenor.com/view/anime-goku-gif-8246706")
       ).toEqual([]);

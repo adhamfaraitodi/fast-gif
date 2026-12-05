@@ -4,7 +4,7 @@ import { writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Events, GatewayIntentBits } from "discord.js";
-import { createDiscordClient, processMessage } from "../src/bot";
+import { createDiscordClient, isBotMentioned, processMessage } from "../src/bot";
 
 describe("Discord Client Setup", () => {
   test("configures required Gateway intents and registers Ready + MessageCreate listeners", () => {
@@ -16,20 +16,53 @@ describe("Discord Client Setup", () => {
     expect(client.listenerCount(Events.MessageCreate)).toBe(1);
     client.destroy();
   });
+
+  test("isBotMentioned detects explicit <@id> and <@!id> tags without matching prefixes or role tags", () => {
+    expect(isBotMentioned("tolong <@999> gif in", "999")).toBe(true);
+    expect(isBotMentioned("<@!999>", "999")).toBe(true);
+    expect(isBotMentioned("<@999123>", "999")).toBe(false);
+    expect(isBotMentioned("<@&999>", "999")).toBe(false);
+    expect(isBotMentioned("no mention here", "999")).toBe(false);
+    expect(isBotMentioned("<@999>", undefined)).toBe(false);
+  });
 });
 
-describe("Bot Message Handler (Twitter/X & TikTok + Static Image + 25s)", () => {
-  test("ignores bot messages, Tenor, Klipy, and messages without supported URLs immediately", async () => {
+describe("Bot Message Handler (Twitter/X & TikTok + @bot User Uploads)", () => {
+  test("ignores bot messages, unmentioned attachments, Tenor, Klipy, and unsupported URLs immediately", async () => {
     let fetchCalls = 0;
+    let convertCalls = 0;
     const fakeDeps = {
       fetchMediaFromUrl: async () => {
         fetchCalls++;
         return [];
       },
+      convertImageToGif: async () => {
+        convertCalls++;
+        return "unused.gif";
+      },
     };
 
     await processMessage(
       { author: { bot: true }, content: "https://x.com/u/status/1", reply: async () => {} },
+      fakeDeps
+    );
+    // Unmentioned user uploads (even with reply reference) MUST be ignored!
+    await processMessage(
+      {
+        author: { bot: false },
+        content: "lihat screenshot error ini guys",
+        client: { user: { id: "777" } },
+        attachments: [
+          { url: "https://cdn.discordapp.com/attachments/1/shot.png", contentType: "image/png" },
+        ],
+        reference: { messageId: "123" },
+        fetchReference: async () => ({
+          attachments: [
+            { url: "https://cdn.discordapp.com/attachments/1/ref.png", contentType: "image/png" },
+          ],
+        }),
+        reply: async () => {},
+      },
       fakeDeps
     );
     await processMessage(
@@ -43,9 +76,132 @@ describe("Bot Message Handler (Twitter/X & TikTok + Static Image + 25s)", () => 
     );
 
     expect(fetchCalls).toBe(0);
+    expect(convertCalls).toBe(0);
   });
 
-  test("accepts videos <= 25s without ffprobe when metadata has duration, rejects > 25s, and cleans up temp file", async () => {
+  test("processes @bot user uploads with <= 20s video limit, rejects > 20s uploads, caps at 4 attachments, and supports reply + @bot", async () => {
+    const uploadFiles = await Promise.all(
+      Array.from({ length: 4 }, async (_, i) => {
+        const p = join(tmpdir(), `fast-gif-up-${i}-${process.pid}.gif`);
+        await writeFile(p, `GIF89a_${i}`);
+        return p;
+      })
+    );
+
+    const uploadedBatches: string[][] = [];
+    const convertedUrls: string[] = [];
+
+    // 1. Direct upload of 6 attachments with <@777>:
+    // First 4 valid media attachments picked: [18s video (OK), 22s video (>20s REJECTED!), img1, img2] -> 5th & 6th ignored!
+    await processMessage(
+      {
+        author: { bot: false },
+        content: "<@777> tolong jadiin gif",
+        client: { user: { id: "777" } },
+        attachments: [
+          {
+            url: "https://cdn.discordapp.com/attachments/1/ok18s.mp4",
+            contentType: "video/mp4",
+            duration: 18.0,
+          },
+          {
+            // 22.0s would pass 25s URL limit, MUST fail 20s upload limit!
+            url: "https://cdn.discordapp.com/attachments/1/long22s.mp4",
+            contentType: "video/mp4",
+            duration: 22.0,
+          },
+          {
+            url: "https://cdn.discordapp.com/attachments/1/img1.png",
+            contentType: "image/png",
+          },
+          {
+            url: "https://cdn.discordapp.com/attachments/1/img2.webp",
+            contentType: "image/webp",
+          },
+          {
+            url: "https://cdn.discordapp.com/attachments/1/ignored5.jpg",
+            contentType: "image/jpeg",
+          },
+          {
+            url: "https://cdn.discordapp.com/attachments/1/ignored6.jpg",
+            contentType: "image/jpeg",
+          },
+        ],
+        reply: async (opts) => {
+          uploadedBatches.push(opts.files);
+        },
+      },
+      {
+        convertToGif: async (url) => {
+          convertedUrls.push(url);
+          return uploadFiles[0]!;
+        },
+        convertImageToGif: async (url) => {
+          convertedUrls.push(url);
+          return url.includes("img1") ? uploadFiles[1]! : uploadFiles[2]!;
+        },
+      }
+    );
+
+    expect(convertedUrls).toEqual([
+      "https://cdn.discordapp.com/attachments/1/ok18s.mp4",
+      "https://cdn.discordapp.com/attachments/1/img1.png",
+      "https://cdn.discordapp.com/attachments/1/img2.webp",
+    ]);
+    expect(uploadedBatches).toEqual([[uploadFiles[0]!, uploadFiles[1]!, uploadFiles[2]!]]);
+    expect(existsSync(uploadFiles[0]!)).toBe(false);
+    expect(existsSync(uploadFiles[1]!)).toBe(false);
+    expect(existsSync(uploadFiles[2]!)).toBe(false);
+
+    // 2. Reply to another user's attachment message while tagging <@!777>
+    const refBatches: string[][] = [];
+    await processMessage(
+      {
+        author: { bot: false },
+        content: "<@!777>",
+        client: { user: { id: "777" } },
+        attachments: [],
+        reference: { messageId: "555" },
+        fetchReference: async () => ({
+          attachments: [
+            {
+              url: "https://cdn.discordapp.com/attachments/1/replied.jpg",
+              contentType: "image/jpeg",
+            },
+            {
+              url: "https://cdn.discordapp.com/attachments/1/broken.gif",
+              contentType: "image/gif",
+            },
+          ],
+        }),
+        reply: async (opts) => {
+          refBatches.push(opts.files);
+        },
+      },
+      {
+        downloadDirectGif: async () => ({ status: "unavailable" }),
+        convertImageToGif: async () => uploadFiles[3]!,
+      }
+    );
+
+    expect(refBatches).toEqual([[uploadFiles[3]!]]);
+    expect(existsSync(uploadFiles[3]!)).toBe(false);
+
+    // 3. Deleted/inaccessible replied message does not crash
+    await processMessage({
+      author: { bot: false },
+      content: "<@777>",
+      client: { user: { id: "777" } },
+      attachments: [],
+      reference: { messageId: "deleted" },
+      fetchReference: async () => {
+        throw new Error("Unknown Message");
+      },
+      reply: async () => {},
+    });
+  });
+
+  test("accepts link videos <= 25s without ffprobe when metadata has duration, rejects > 25s, and cleans up temp file", async () => {
     const tempGif1 = join(tmpdir(), `fast-gif-bot-1-${process.pid}.gif`);
     const tempGif2 = join(tmpdir(), `fast-gif-bot-2-${process.pid}.gif`);
     await writeFile(tempGif1, "GIF89a");
@@ -54,7 +210,6 @@ describe("Bot Message Handler (Twitter/X & TikTok + Static Image + 25s)", () => 
     const uploadedFiles: string[][] = [];
     let probeCalls = 0;
 
-    // 23.8s video (<= 25s) on TikTok -> accepted without ffprobe & auto-trimmed to 8s!
     await processMessage(
       {
         author: { bot: false },
@@ -84,7 +239,6 @@ describe("Bot Message Handler (Twitter/X & TikTok + Static Image + 25s)", () => 
     expect(uploadedFiles).toEqual([[tempGif1]]);
     expect(existsSync(tempGif1)).toBe(false);
 
-    // > 25s (28.0s) -> rejected immediately!
     let convertCalls = 0;
     let replyCalls = 0;
     await processMessage(
@@ -118,7 +272,6 @@ describe("Bot Message Handler (Twitter/X & TikTok + Static Image + 25s)", () => 
     expect(convertCalls).toBe(0);
     expect(replyCalls).toBe(0);
 
-    // Undefined duration + upload failure -> probes via ffprobe & cleans up temp file
     await processMessage(
       {
         author: { bot: false },
@@ -205,7 +358,6 @@ describe("Bot Message Handler (Twitter/X & TikTok + Static Image + 25s)", () => 
     let probeCalls = 0;
     let convertCalls = 0;
 
-    // 1. Twitter GIF within 10MB -> direct download only!
     await processMessage(
       {
         author: { bot: false },
@@ -240,7 +392,6 @@ describe("Bot Message Handler (Twitter/X & TikTok + Static Image + 25s)", () => 
     expect(uploaded).toEqual([[directGif]]);
     expect(existsSync(directGif)).toBe(false);
 
-    // 2. Oversized Twitter GIF (>10MB) -> skipped without processing!
     await processMessage(
       {
         author: { bot: false },
@@ -264,7 +415,6 @@ describe("Bot Message Handler (Twitter/X & TikTok + Static Image + 25s)", () => 
 
     expect(uploaded).toEqual([[directGif]]);
 
-    // 3. Direct GIF unavailable -> falls back to MP4 stream
     await processMessage(
       {
         author: { bot: false },

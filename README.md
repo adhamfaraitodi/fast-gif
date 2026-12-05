@@ -1,11 +1,12 @@
 # fast-gif
 
-Discord bot (Bun + `discord.js` + FFmpeg) that passively detects **Twitter/X** and **TikTok** links and replies with Favorite-able `.gif` attachments:
+Discord bot (Bun + `discord.js` + FFmpeg) that passively converts **Twitter/X** & **TikTok** links — plus **user-uploaded media when tagging `@bot`** — into Favorite-able `.gif` attachments:
 
-- **Twitter GIF Pass-Through (`<= 10 MB`)**: Downloads `.gif` assets from Twitter/X (`gif.fxtwitter.com`) directly with size & `GIF8` magic-header validation only (zero FFmpeg processing), falling back to MP4 conversion if needed.
-- **Videos (`<= 25s` input, auto-trimmed to first `8s`)**: Accepts Twitter/X & TikTok videos up to `25` seconds, auto-trims to the first `8` seconds, and encodes to a crisp max `160px`, `10 FPS` 2-pass custom-palette `.gif`.
+- **Twitter GIF Pass-Through (`<= 10 MB`)**: Downloads `.gif` assets directly with size & `GIF8` magic-header validation only (zero FFmpeg processing), falling back to MP4 conversion if needed.
+- **Link Videos (`<= 25s` input, auto-trimmed to first `8s`)**: Accepts Twitter/X & TikTok videos up to `25` seconds, auto-trims to the first `8` seconds, and encodes to a crisp max `160px`, `10 FPS` 2-pass custom-palette `.gif`.
 - **Static Images -> 1-Frame GIF**: Converts static Twitter/X photos and TikTok photo-carousel slides into compact (`~8 KB`) max `160px` 1-frame `.gif` files so Discord renders the ⭐ **Add to Favorites** button (free sticker behavior).
-- **Parallel Multi-Asset Processing**: Extracts all attachments in a post, processes them concurrently, splits replies into `<= 10 MB` / `<= 10-file` batches, and cleans up all temporary files.
+- **User Media Upload (`@bot` mention, max 4 attachments, `<= 20s` video)**: Upload images/videos with `@bot` (or reply to an existing media message with `@bot`) to convert up to **4 media attachments** concurrently (`<= 20s` video acceptance, auto-trimmed to `8s`). Unmentioned uploads are ignored.
+- **Parallel Multi-Asset Processing**: Processes attachments concurrently, splits replies into `<= 10 MB` / `<= 10-file` batches, and cleans up all temporary files.
 
 ## Local Setup
 

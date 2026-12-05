@@ -9,7 +9,9 @@ const SUPPORTED_URL_REGEX =
 const STATUS_ID_REGEX = /\/status(?:es)?\/(\d+)/i;
 const TWEET_VIDEO_ID_REGEX = /\/tweet_video\/([^/?#]+)\.mp4/i;
 
-const MAX_INPUT_DURATION_SECONDS = 25;
+export const MAX_INPUT_DURATION_SECONDS = 25;
+export const MAX_UPLOAD_DURATION_SECONDS = 20;
+export const MAX_UPLOAD_ATTACHMENTS = 4;
 const MAX_GIF_DURATION_SECONDS = 8;
 const MAX_GIF_WIDTH = 160;
 export const MAX_GIF_BYTES = 10 * 1024 * 1024; // 10 MB Discord attachment limit
@@ -31,11 +33,14 @@ export function extractSupportedUrls(text: string): string[] {
   return extractUrlsByRegex(text, SUPPORTED_URL_REGEX);
 }
 
-export function isValidDuration(durationSeconds: number): boolean {
+export function isValidDuration(
+  durationSeconds: number,
+  maxSeconds = MAX_INPUT_DURATION_SECONDS
+): boolean {
   return (
     Number.isFinite(durationSeconds) &&
     durationSeconds > 0 &&
-    durationSeconds <= MAX_INPUT_DURATION_SECONDS
+    durationSeconds <= maxSeconds
   );
 }
 
@@ -45,6 +50,14 @@ export interface TwitterMedia {
   isGif: boolean;
   isImage: boolean;
   gifUrl?: string;
+}
+
+export interface UploadedAttachment {
+  url: string;
+  contentType?: string | null;
+  name?: string | null;
+  size?: number;
+  duration?: number | null;
 }
 
 export interface MediaEndpoints {
@@ -107,6 +120,68 @@ function isHttpUrl(value: unknown): value is string {
     typeof value === "string" &&
     (value.startsWith("https://") || value.startsWith("http://"))
   );
+}
+
+const RASTER_IMAGE_MIMES = new Set([
+  "image/jpeg",
+  "image/jpg",
+  "image/png",
+  "image/webp",
+  "image/bmp",
+]);
+
+export function extractUploadedMedia(
+  attachments: Iterable<UploadedAttachment>,
+  maxItems = MAX_UPLOAD_ATTACHMENTS
+): TwitterMedia[] {
+  const results: TwitterMedia[] = [];
+
+  for (const att of attachments) {
+    if (results.length >= maxItems) break;
+    if (!isHttpUrl(att.url)) continue;
+
+    const mime = att.contentType?.toLowerCase().split(";")[0]?.trim() ?? "";
+    const noSpecificMime = mime === "" || mime === "application/octet-stream";
+    const nameOrUrl = att.name ?? att.url;
+
+    if (
+      mime === "image/gif" ||
+      (noSpecificMime && /\.gif(?:$|[?#])/i.test(nameOrUrl))
+    ) {
+      results.push({
+        url: att.url,
+        isGif: true,
+        isImage: false,
+        gifUrl: att.url,
+      });
+    } else if (
+      RASTER_IMAGE_MIMES.has(mime) ||
+      (noSpecificMime && /\.(?:jpe?g|png|webp|bmp)(?:$|[?#])/i.test(nameOrUrl))
+    ) {
+      results.push({
+        url: att.url,
+        isGif: false,
+        isImage: true,
+      });
+    } else if (
+      mime.startsWith("video/") ||
+      (noSpecificMime &&
+        /\.(?:mp4|mov|webm|mkv|avi|m4v)(?:$|[?#])/i.test(nameOrUrl))
+    ) {
+      const duration =
+        typeof att.duration === "number" && att.duration > 0
+          ? att.duration
+          : undefined;
+      results.push({
+        url: att.url,
+        ...(duration !== undefined ? { duration } : {}),
+        isGif: false,
+        isImage: false,
+      });
+    }
+  }
+
+  return results;
 }
 
 function isImageType(type: string | undefined): boolean {

@@ -1,20 +1,33 @@
 import { Client, Events, GatewayIntentBits } from "discord.js";
 import {
   MAX_GIF_BYTES,
+  MAX_INPUT_DURATION_SECONDS,
+  MAX_UPLOAD_DURATION_SECONDS,
+  type TwitterMedia,
+  type UploadedAttachment,
   cleanupFile,
   convertImageToGif,
   convertToGif,
   downloadDirectGif,
   extractSupportedUrls,
+  extractUploadedMedia,
   fetchMediaFromUrl,
   type fetchTwitterMedia,
   getVideoDuration,
   isValidDuration,
 } from "./pipeline";
 
+export interface AttachmentCollection {
+  values(): Iterable<UploadedAttachment>;
+}
+
 export interface IncomingMessage {
   author: { bot: boolean };
   content: string;
+  client?: { user?: { id: string } | null };
+  attachments?: AttachmentCollection;
+  reference?: { messageId?: string } | null;
+  fetchReference?: () => Promise<{ attachments?: AttachmentCollection }>;
   reply: (options: {
     files: string[];
     allowedMentions?: { repliedUser: boolean };
@@ -31,6 +44,15 @@ export interface PipelineDeps {
 }
 
 const MAX_FILES_PER_REPLY = 10;
+
+// Check raw <@id> / <@!id> in text so replying to the bot never triggers by accident
+export function isBotMentioned(
+  content: string,
+  botId: string | null | undefined
+): boolean {
+  if (!botId) return false;
+  return content.includes(`<@${botId}>`) || content.includes(`<@!${botId}>`);
+}
 
 function batchFilesBySize(
   paths: string[],
@@ -61,88 +83,135 @@ function batchFilesBySize(
   return batches;
 }
 
+async function processAndReplyMedia(
+  mediaList: TwitterMedia[],
+  maxDurationSeconds: number,
+  message: IncomingMessage,
+  deps: PipelineDeps,
+  sourceLabel: string
+): Promise<void> {
+  const fetchDirectGif = deps.downloadDirectGif ?? downloadDirectGif;
+  const probeDuration = deps.getVideoDuration ?? getVideoDuration;
+  const makeGif = deps.convertToGif ?? convertToGif;
+  const makeImageGif = deps.convertImageToGif ?? convertImageToGif;
+
+  const createdFiles: string[] = [];
+  try {
+    const results = await Promise.all(
+      mediaList.map(async (media): Promise<string | null> => {
+        try {
+          if (media.isGif && media.gifUrl) {
+            const direct = await fetchDirectGif(media.gifUrl);
+            if (direct.status === "ok") {
+              createdFiles.push(direct.path);
+              return direct.path;
+            }
+            if (
+              direct.status === "too_large" ||
+              media.url === media.gifUrl ||
+              /\.gif(?:$|[?#])/i.test(media.url)
+            ) {
+              return null;
+            }
+          }
+
+          if (media.isImage) {
+            const path = await makeImageGif(media.url);
+            createdFiles.push(path);
+            return path;
+          }
+
+          const duration =
+            media.duration !== undefined && media.duration > 0
+              ? media.duration
+              : await probeDuration(media.url);
+          if (!isValidDuration(duration, maxDurationSeconds)) return null;
+
+          const path = await makeGif(media.url);
+          createdFiles.push(path);
+          return path;
+        } catch (error) {
+          console.error(
+            `[fast-gif] Failed processing asset ${media.url}:`,
+            error
+          );
+          return null;
+        }
+      })
+    );
+
+    const gifPaths = results.filter((p): p is string => p !== null);
+    if (gifPaths.length === 0) return;
+
+    for (const batch of batchFilesBySize(gifPaths)) {
+      await message.reply({
+        files: batch,
+        allowedMentions: { repliedUser: false },
+      });
+    }
+  } catch (error) {
+    console.error(`[fast-gif] Failed processing ${sourceLabel}:`, error);
+  } finally {
+    if (createdFiles.length > 0) {
+      await Promise.all(createdFiles.map(cleanupFile));
+    }
+  }
+}
+
 export async function processMessage(
   message: IncomingMessage,
   deps: PipelineDeps = {}
 ): Promise<void> {
   if (message.author.bot) return;
 
+  if (isBotMentioned(message.content, message.client?.user?.id)) {
+    let uploadedMedia = extractUploadedMedia(
+      message.attachments?.values() ?? []
+    );
+    if (
+      uploadedMedia.length === 0 &&
+      message.reference?.messageId &&
+      message.fetchReference
+    ) {
+      try {
+        const refMsg = await message.fetchReference();
+        uploadedMedia = extractUploadedMedia(
+          refMsg.attachments?.values() ?? []
+        );
+      } catch {
+        // Replied message deleted or inaccessible
+      }
+    }
+    if (uploadedMedia.length > 0) {
+      await processAndReplyMedia(
+        uploadedMedia,
+        MAX_UPLOAD_DURATION_SECONDS,
+        message,
+        deps,
+        "user upload"
+      );
+    }
+  }
+
   const urls = extractSupportedUrls(message.content);
   if (urls.length === 0) return;
 
   const resolveMedia =
     deps.fetchMediaFromUrl ?? deps.fetchTwitterMedia ?? fetchMediaFromUrl;
-  const fetchDirectGif = deps.downloadDirectGif ?? downloadDirectGif;
-  const probeDuration = deps.getVideoDuration ?? getVideoDuration;
-  const makeGif = deps.convertToGif ?? convertToGif;
-  const makeImageGif = deps.convertImageToGif ?? convertImageToGif;
 
   for (const url of urls) {
-    const createdFiles: string[] = [];
     try {
       const mediaList = await resolveMedia(url);
       if (mediaList.length === 0) continue;
-
-      const results = await Promise.all(
-        mediaList.map(async (media): Promise<string | null> => {
-          try {
-            // Twitter GIFs: download directly with size check only (no ffprobe/ffmpeg)
-            if (media.isGif && media.gifUrl) {
-              const direct = await fetchDirectGif(media.gifUrl);
-              if (direct.status === "ok") {
-                createdFiles.push(direct.path);
-                return direct.path;
-              }
-              if (
-                direct.status === "too_large" ||
-                media.url === media.gifUrl ||
-                /\.gif(?:$|[?#])/i.test(media.url)
-              ) {
-                return null;
-              }
-            }
-
-            // Static photos/images -> compact 1-frame 160px GIF (free Discord Favorite/sticker)
-            if (media.isImage) {
-              const path = await makeImageGif(media.url);
-              createdFiles.push(path);
-              return path;
-            }
-
-            const duration =
-              media.duration !== undefined && media.duration > 0
-                ? media.duration
-                : await probeDuration(media.url);
-            if (!isValidDuration(duration)) return null;
-
-            const path = await makeGif(media.url);
-            createdFiles.push(path);
-            return path;
-          } catch (error) {
-            console.error(
-              `[fast-gif] Failed processing asset ${media.url}:`,
-              error
-            );
-            return null;
-          }
-        })
+      await processAndReplyMedia(
+        mediaList,
+        MAX_INPUT_DURATION_SECONDS,
+        message,
+        deps,
+        url
       );
-
-      const gifPaths = results.filter((p): p is string => p !== null);
-      if (gifPaths.length === 0) continue;
-
-      for (const batch of batchFilesBySize(gifPaths)) {
-        await message.reply({
-          files: batch,
-          allowedMentions: { repliedUser: false },
-        });
-      }
     } catch (error) {
       console.error(`[fast-gif] Failed processing ${url}:`, error);
-    } finally {
-      if (createdFiles.length > 0) {
-        await Promise.all(createdFiles.map(cleanupFile));
-      }
     }
   }
 }
