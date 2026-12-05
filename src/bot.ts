@@ -86,7 +86,7 @@ export async function processMessage(
       const results = await Promise.all(
         mediaList.map(async (media): Promise<string | null> => {
           try {
-            // Direct GIFs (Twitter/Tenor/Klipy): download with size check only (no ffprobe/ffmpeg)
+            // Twitter GIFs: download directly with size check only (no ffprobe/ffmpeg)
             if (media.isGif && media.gifUrl) {
               const direct = await fetchDirectGif(media.gifUrl);
               if (direct.status === "ok") {

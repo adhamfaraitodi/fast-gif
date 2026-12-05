@@ -18,8 +18,8 @@ describe("Discord Client Setup", () => {
   });
 });
 
-describe("Bot Message Handler (Sprint 3 Multi-Platform + Static Image + 25s)", () => {
-  test("ignores bot messages and messages without supported URLs immediately", async () => {
+describe("Bot Message Handler (Twitter/X & TikTok + Static Image + 25s)", () => {
+  test("ignores bot messages, Tenor, Klipy, and messages without supported URLs immediately", async () => {
     let fetchCalls = 0;
     const fakeDeps = {
       fetchMediaFromUrl: async () => {
@@ -33,7 +33,12 @@ describe("Bot Message Handler (Sprint 3 Multi-Platform + Static Image + 25s)", (
       fakeDeps
     );
     await processMessage(
-      { author: { bot: false }, content: "just chatting https://youtube.com", reply: async () => {} },
+      {
+        author: { bot: false },
+        content:
+          "https://tenor.com/view/goku-123 https://klipy.com/gifs/begone-witch https://youtube.com",
+        reply: async () => {},
+      },
       fakeDeps
     );
 
@@ -190,7 +195,7 @@ describe("Bot Message Handler (Sprint 3 Multi-Platform + Static Image + 25s)", (
     expect(existsSync(imgGif)).toBe(false);
   });
 
-  test("downloads Tenor/Klipy/Twitter GIFs directly without ffprobe/ffmpeg, skips oversized GIFs, and falls back to MP4 if unavailable", async () => {
+  test("downloads Twitter GIFs directly without ffprobe/ffmpeg, skips oversized GIFs, and falls back to MP4 if unavailable", async () => {
     const directGif = join(tmpdir(), `fast-gif-direct-${process.pid}.gif`);
     const fallbackGif = join(tmpdir(), `fast-gif-fallback-${process.pid}.gif`);
     await writeFile(directGif, "GIF89a");
@@ -200,11 +205,11 @@ describe("Bot Message Handler (Sprint 3 Multi-Platform + Static Image + 25s)", (
     let probeCalls = 0;
     let convertCalls = 0;
 
-    // 1. Klipy GIF within 10MB -> direct download only!
+    // 1. Twitter GIF within 10MB -> direct download only!
     await processMessage(
       {
         author: { bot: false },
-        content: "https://klipy.com/gifs/begone-witch",
+        content: "https://x.com/u/status/111",
         reply: async (opts) => {
           uploaded.push(opts.files);
         },
@@ -212,10 +217,10 @@ describe("Bot Message Handler (Sprint 3 Multi-Platform + Static Image + 25s)", (
       {
         fetchMediaFromUrl: async () => [
           {
-            url: "https://static2.klipy.com/ii/hash/93/b8/anim.mp4",
+            url: "https://video.twimg.com/tweet_video/A1.mp4",
             isGif: true,
             isImage: false,
-            gifUrl: "https://static2.klipy.com/ii/hash/93/b8/anim.gif",
+            gifUrl: "https://gif.fxtwitter.com/tweet_video/A1.gif",
           },
         ],
         downloadDirectGif: async () => ({ status: "ok", path: directGif }),
@@ -235,11 +240,11 @@ describe("Bot Message Handler (Sprint 3 Multi-Platform + Static Image + 25s)", (
     expect(uploaded).toEqual([[directGif]]);
     expect(existsSync(directGif)).toBe(false);
 
-    // 2. Oversized Tenor GIF (>10MB) -> skipped without processing!
+    // 2. Oversized Twitter GIF (>10MB) -> skipped without processing!
     await processMessage(
       {
         author: { bot: false },
-        content: "https://tenor.com/view/huge-gif-222",
+        content: "https://x.com/u/status/222",
         reply: async (opts) => {
           uploaded.push(opts.files);
         },
@@ -247,10 +252,10 @@ describe("Bot Message Handler (Sprint 3 Multi-Platform + Static Image + 25s)", (
       {
         fetchMediaFromUrl: async () => [
           {
-            url: "https://media.tenor.com/HugeAAAPo/huge.mp4",
+            url: "https://video.twimg.com/tweet_video/Huge.mp4",
             isGif: true,
             isImage: false,
-            gifUrl: "https://media1.tenor.com/m/HugeAAAAC/huge.gif",
+            gifUrl: "https://gif.fxtwitter.com/tweet_video/Huge.gif",
           },
         ],
         downloadDirectGif: async () => ({ status: "too_large" }),
@@ -259,11 +264,11 @@ describe("Bot Message Handler (Sprint 3 Multi-Platform + Static Image + 25s)", (
 
     expect(uploaded).toEqual([[directGif]]);
 
-    // 3. Direct GIF unavailable -> falls back to MP4 stream if url is not .gif
+    // 3. Direct GIF unavailable -> falls back to MP4 stream
     await processMessage(
       {
         author: { bot: false },
-        content: "https://tenor.com/view/down-gif-333",
+        content: "https://x.com/u/status/333",
         reply: async (opts) => {
           uploaded.push(opts.files);
         },
@@ -271,10 +276,10 @@ describe("Bot Message Handler (Sprint 3 Multi-Platform + Static Image + 25s)", (
       {
         fetchMediaFromUrl: async () => [
           {
-            url: "https://media.tenor.com/DownAAAPo/down.mp4",
+            url: "https://video.twimg.com/tweet_video/Down.mp4",
             isGif: true,
             isImage: false,
-            gifUrl: "https://media1.tenor.com/m/DownAAAAC/down.gif",
+            gifUrl: "https://gif.fxtwitter.com/tweet_video/Down.gif",
           },
         ],
         downloadDirectGif: async () => ({ status: "unavailable" }),

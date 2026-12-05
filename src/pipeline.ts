@@ -5,7 +5,7 @@ import { join } from "node:path";
 const TWITTER_URL_REGEX =
   /https?:\/\/(?:www\.|mobile\.)?(?:x|twitter)\.com\/[^\s<>)"'|]+/gi;
 const SUPPORTED_URL_REGEX =
-  /https?:\/\/(?:(?:www\.|mobile\.)?(?:x|twitter)\.com|(?:(?:www|vm|vt|m)\.)?tiktok\.com|(?:(?:www|media\d*|c)\.)?tenor\.com|(?:(?:www|static\d*)\.)?klipy\.(?:com|co))\/[^\s<>)"'|]+/gi;
+  /https?:\/\/(?:(?:www\.|mobile\.)?(?:x|twitter)\.com|(?:(?:www|vm|vt|m)\.)?tiktok\.com)\/[^\s<>)"'|]+/gi;
 const STATUS_ID_REGEX = /\/status(?:es)?\/(\d+)/i;
 const TWEET_VIDEO_ID_REGEX = /\/tweet_video\/([^/?#]+)\.mp4/i;
 
@@ -15,8 +15,6 @@ const MAX_GIF_WIDTH = 160;
 export const MAX_GIF_BYTES = 10 * 1024 * 1024; // 10 MB Discord attachment limit
 const USER_AGENT =
   "fast-gif-discord-bot/1.0 (+https://github.com/adhamfaraitodi/fast-gif)";
-const DISCORD_BOT_UA =
-  "Mozilla/5.0 (compatible; Discordbot/2.0; +https://discordapp.com)";
 
 function extractUrlsByRegex(text: string, regex: RegExp): string[] {
   const matches = text.match(regex);
@@ -324,86 +322,6 @@ export async function fetchTikTokMedia(
   return [];
 }
 
-export async function fetchTenorOrKlipyMedia(
-  pageUrl: string
-): Promise<TwitterMedia[]> {
-  if (/\.gif(?:$|[?#])/i.test(pageUrl)) {
-    return [
-      {
-        url: pageUrl,
-        isGif: true,
-        isImage: false,
-        gifUrl: pageUrl,
-      },
-    ];
-  }
-  if (/\.mp4(?:$|[?#])/i.test(pageUrl)) {
-    return [{ url: pageUrl, isGif: false, isImage: false }];
-  }
-
-  try {
-    const res = await fetch(pageUrl, {
-      headers: {
-        "User-Agent": DISCORD_BOT_UA,
-        Accept: "text/html,application/xhtml+xml",
-      },
-      signal: AbortSignal.timeout(10_000),
-    });
-    if (!res.ok) return [];
-
-    const html = await res.text();
-    let gifUrl: string | undefined;
-    let mp4Url: string | undefined;
-
-    for (const tag of html.match(/<meta\b[^>]*>/gi) ?? []) {
-      const content = tag.match(/\bcontent=["']([^"']+)["']/i)?.[1];
-      if (!isHttpUrl(content)) continue;
-      const prop = tag
-        .match(/\b(?:property|itemprop|name)=["']([^"']+)["']/i)?.[1]
-        ?.toLowerCase();
-
-      if (
-        !gifUrl &&
-        /\.gif(?:$|[?#])/i.test(content) &&
-        (prop === "og:image" ||
-          prop === "og:image:url" ||
-          prop === "og:image:secure_url" ||
-          prop === "contenturl" ||
-          prop === "twitter:image")
-      ) {
-        gifUrl = content;
-      } else if (
-        !mp4Url &&
-        /\.mp4(?:$|[?#])/i.test(content) &&
-        (prop?.startsWith("og:video") ||
-          prop === "contenturl" ||
-          prop === "twitter:player:stream")
-      ) {
-        mp4Url = content;
-      }
-    }
-
-    if (!gifUrl) {
-      gifUrl = html.match(
-        /https?:\/\/(?:media\d*\.tenor\.com|c\.tenor\.com|static\d*\.klipy\.(?:com|co))\/[^"'\s<>]+\.gif(?:\?[^"'\s<>]*)?/i
-      )?.[0];
-    }
-
-    if (!gifUrl && !mp4Url) return [];
-
-    return [
-      {
-        url: mp4Url ?? gifUrl!,
-        isGif: Boolean(gifUrl),
-        isImage: false,
-        ...(gifUrl ? { gifUrl } : {}),
-      },
-    ];
-  } catch {
-    return [];
-  }
-}
-
 export async function fetchMediaFromUrl(
   rawUrl: string
 ): Promise<TwitterMedia[]> {
@@ -414,9 +332,6 @@ export async function fetchMediaFromUrl(
     }
     if (/(?:^|\.)tiktok\.com$/.test(host)) {
       return fetchTikTokMedia(rawUrl);
-    }
-    if (/(?:^|\.)(?:tenor\.com|klipy\.(?:com|co))$/.test(host)) {
-      return fetchTenorOrKlipyMedia(rawUrl);
     }
   } catch {
     return [];
@@ -431,7 +346,7 @@ export async function downloadDirectGif(
 ): Promise<DirectGifResult> {
   try {
     const res = await fetch(gifUrl, {
-      headers: { "User-Agent": DISCORD_BOT_UA },
+      headers: { "User-Agent": USER_AGENT },
       signal: AbortSignal.timeout(15_000),
     });
     if (!res.ok || !res.body) return { status: "unavailable" };

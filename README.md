@@ -1,8 +1,8 @@
 # fast-gif
 
-Discord bot (Bun + `discord.js` + FFmpeg) that passively detects **Twitter/X**, **TikTok**, **Tenor**, and **Klipy** links and replies with Favorite-able `.gif` attachments:
+Discord bot (Bun + `discord.js` + FFmpeg) that passively detects **Twitter/X** and **TikTok** links and replies with Favorite-able `.gif` attachments:
 
-- **Direct GIF Pass-Through (`<= 10 MB`)**: Downloads `.gif` assets from Twitter/X (`gif.fxtwitter.com`), Tenor (`tenor.com` / `media*.tenor.com`), and Klipy (`klipy.com` / `static*.klipy.com`) directly with size & `GIF8` magic-header validation only (zero FFmpeg processing), falling back to MP4 conversion if needed.
+- **Twitter GIF Pass-Through (`<= 10 MB`)**: Downloads `.gif` assets from Twitter/X (`gif.fxtwitter.com`) directly with size & `GIF8` magic-header validation only (zero FFmpeg processing), falling back to MP4 conversion if needed.
 - **Videos (`<= 25s` input, auto-trimmed to first `8s`)**: Accepts Twitter/X & TikTok videos up to `25` seconds, auto-trims to the first `8` seconds, and encodes to a crisp max `160px`, `10 FPS` 2-pass custom-palette `.gif`.
 - **Static Images -> 1-Frame GIF**: Converts static Twitter/X photos and TikTok photo-carousel slides into compact (`~8 KB`) max `160px` 1-frame `.gif` files so Discord renders the ⭐ **Add to Favorites** button (free sticker behavior).
 - **Parallel Multi-Asset Processing**: Extracts all attachments in a post, processes them concurrently, splits replies into `<= 10 MB` / `<= 10-file` batches, and cleans up all temporary files.

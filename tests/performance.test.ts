@@ -135,19 +135,21 @@ describe("Performance Benchmarks (Sprint 3)", () => {
     ]);
   });
 
-  test("hot-path multi-platform URL filtering handles 10,000 messages under 200ms", async () => {
+  test("hot-path Twitter/X + TikTok URL filtering handles 10,000 messages under 200ms", async () => {
     const iterations = 10_000;
 
     const t0 = performance.now();
     for (let i = 0; i < iterations; i++) {
-      extractSupportedUrls("hey everyone how is your day going? check https://youtube.com/watch?v=123");
+      extractSupportedUrls(
+        "hey everyone https://tenor.com/view/cat-1 https://klipy.com/gifs/dog https://youtube.com/watch?v=123"
+      );
     }
     const nonMatchMs = performance.now() - t0;
 
     const t1 = performance.now();
     for (let i = 0; i < iterations; i++) {
       extractSupportedUrls(
-        "||https://x.com/u/status/1|| https://vt.tiktok.com/ZSY1/ https://tenor.com/view/cat-1 <https://klipy.com/gifs/dog>!"
+        "||https://x.com/u/status/1|| https://vt.tiktok.com/ZSY1/ <https://twitter.com/u/status/2>!"
       );
     }
     const multiPlatformMs = performance.now() - t1;
@@ -167,7 +169,7 @@ describe("Performance Benchmarks (Sprint 3)", () => {
         "Total (ms)": Number(nonMatchMs.toFixed(2)),
         "Per msg (us)": Number(((nonMatchMs * 1000) / iterations).toFixed(3)),
       },
-      "Regex 4-platform match (10k msgs)": {
+      "Regex X + TikTok match (10k msgs)": {
         "Total (ms)": Number(multiPlatformMs.toFixed(2)),
         "Per msg (us)": Number(((multiPlatformMs * 1000) / iterations).toFixed(3)),
       },

@@ -12,34 +12,29 @@ import {
   extractTwitterUrls,
   fetchMediaFromUrl,
   fetchTikTokMedia,
-  fetchTenorOrKlipyMedia,
   fetchTwitterMedia,
   getVideoDuration,
   isValidDuration,
 } from "../src/pipeline";
 
-describe("URL Regex Extraction (Twitter/X, TikTok, Tenor, Klipy)", () => {
-  test("isolates Twitter/X, TikTok, Tenor, and Klipy URLs surrounded by text", () => {
+describe("URL Regex Extraction (Twitter/X & TikTok only)", () => {
+  test("isolates Twitter/X and TikTok URLs surrounded by text", () => {
     const text = [
       "Check https://x.com/user/status/123!",
       "and https://vt.tiktok.com/ZSYabc123/",
-      "plus (https://tenor.com/view/anime-goku-gif-8246706)!",
-      "and ||https://klipy.com/gifs/begone-witch||",
-      "direct https://media1.tenor.com/m/abcAAAAC/cat.gif",
-      "klipy-cdn <https://static2.klipy.com/ii/hash/93/b8/id.gif>",
+      "plus (https://www.tiktok.com/@u/video/987)!",
+      "and ||https://mobile.twitter.com/u/status/456||",
     ].join(" ");
 
     expect(extractSupportedUrls(text)).toEqual([
       "https://x.com/user/status/123",
       "https://vt.tiktok.com/ZSYabc123/",
-      "https://tenor.com/view/anime-goku-gif-8246706",
-      "https://klipy.com/gifs/begone-witch",
-      "https://media1.tenor.com/m/abcAAAAC/cat.gif",
-      "https://static2.klipy.com/ii/hash/93/b8/id.gif",
+      "https://www.tiktok.com/@u/video/987",
+      "https://mobile.twitter.com/u/status/456",
     ]);
   });
 
-  test("extractTwitterUrls still works & ignores unsupported or lookalike domains", () => {
+  test("ignores Tenor, Klipy, and other unsupported or lookalike domains", () => {
     expect(
       extractTwitterUrls("Look (https://twitter.com/jack/status/20?s=20)!,;")
     ).toEqual(["https://twitter.com/jack/status/20?s=20"]);
@@ -47,17 +42,24 @@ describe("URL Regex Extraction (Twitter/X, TikTok, Tenor, Klipy)", () => {
     expect(extractSupportedUrls("")).toEqual([]);
     expect(
       extractSupportedUrls(
-        "hello https://notx.com/a https://klipy.ai/crm https://youtube.com/watch?v=1"
+        [
+          "https://tenor.com/view/anime-goku-gif-8246706",
+          "https://media1.tenor.com/m/abcAAAAC/cat.gif",
+          "https://klipy.com/gifs/begone-witch",
+          "https://static2.klipy.com/ii/hash/93/b8/id.gif",
+          "https://notx.com/a",
+          "https://youtube.com/watch?v=1",
+        ].join(" ")
       )
     ).toEqual([]);
   });
 
   test("deduplicates identical URLs while preserving order", () => {
     const text =
-      "https://vm.tiktok.com/abc https://klipy.com/gifs/cat https://vm.tiktok.com/abc!";
+      "https://vm.tiktok.com/abc https://x.com/u/status/1 https://vm.tiktok.com/abc!";
     expect(extractSupportedUrls(text)).toEqual([
       "https://vm.tiktok.com/abc",
-      "https://klipy.com/gifs/cat",
+      "https://x.com/u/status/1",
     ]);
   });
 });
@@ -114,7 +116,6 @@ describe("FxTwitter + VxTwitter Multi-Asset Extractor (Video, GIF & Static Image
           });
         }
         if (pathname === "/i/status/102") {
-          // Photo-only tweet -> now extracted as static image asset!
           return Response.json({
             code: 200,
             tweet: {
@@ -127,7 +128,6 @@ describe("FxTwitter + VxTwitter Multi-Asset Extractor (Video, GIF & Static Image
           });
         }
         if (pathname === "/i/status/103") {
-          // Mixed multi-asset post: video + photo + GIF
           return Response.json({
             code: 200,
             tweet: {
@@ -331,8 +331,8 @@ describe("FxTwitter + VxTwitter Multi-Asset Extractor (Video, GIF & Static Image
   });
 });
 
-describe("TikTok, Tenor & Klipy Extractors + Unified Router", () => {
-  test("extracts TikTok video & photo-carousel slides via TikWM", async () => {
+describe("TikTok Extractor & Unified Router", () => {
+  test("extracts TikTok video & photo-carousel slides via TikWM and ignores Tenor/Klipy in router", async () => {
     const tikServer = Bun.serve({
       port: 0,
       fetch(req) {
@@ -394,96 +394,17 @@ describe("TikTok, Tenor & Klipy Extractors + Unified Router", () => {
       expect(
         await fetchTikTokMedia("https://vt.tiktok.com/fail/", tikApi)
       ).toEqual([]);
+
+      // Tenor & Klipy must return [] in unified router
+      expect(
+        await fetchMediaFromUrl("https://tenor.com/view/anime-goku-gif-8246706")
+      ).toEqual([]);
+      expect(
+        await fetchMediaFromUrl("https://klipy.com/gifs/begone-witch")
+      ).toEqual([]);
+      expect(await fetchMediaFromUrl("not-a-valid-url")).toEqual([]);
     } finally {
       tikServer.stop(true);
-    }
-  });
-
-  test("extracts direct GIF + MP4 fallback from Tenor & Klipy share pages and direct CDN links", async () => {
-    let seenUa = "";
-    const shareServer = Bun.serve({
-      port: 0,
-      fetch(req) {
-        seenUa = req.headers.get("user-agent") ?? "";
-        const { pathname } = new URL(req.url);
-        if (pathname === "/view/goku-123") {
-          return new Response(
-            `<html><head>
-              <meta property="og:image" content="https://media1.tenor.com/m/XfrAAAAC/anime-goku.gif">
-              <meta property="og:video" content="https://media.tenor.com/XfrAAAPo/anime-goku.mp4">
-            </head></html>`,
-            { headers: { "Content-Type": "text/html" } }
-          );
-        }
-        if (pathname === "/gifs/begone-witch") {
-          return new Response(
-            `<html><head>
-              <meta property="og:image" content="https://static2.klipy.com/ii/hash/93/b8/preview.webp"/>
-              <meta property="og:image" content="https://static2.klipy.com/ii/hash/93/b8/anim.gif"/>
-              <meta property="og:video:url" content="https://static2.klipy.com/ii/hash/93/b8/anim.mp4"/>
-            </head></html>`,
-            { headers: { "Content-Type": "text/html" } }
-          );
-        }
-        return new Response("Not found", { status: 404 });
-      },
-    });
-
-    try {
-      const base = `http://127.0.0.1:${shareServer.port}`;
-
-      // Direct CDN GIF URL -> zero HTML scrape needed
-      expect(
-        await fetchMediaFromUrl("https://media1.tenor.com/m/abcAAAAC/cat.gif")
-      ).toEqual([
-        {
-          url: "https://media1.tenor.com/m/abcAAAAC/cat.gif",
-          isGif: true,
-          isImage: false,
-          gifUrl: "https://media1.tenor.com/m/abcAAAAC/cat.gif",
-        },
-      ]);
-
-      expect(
-        await fetchMediaFromUrl(
-          "https://static2.klipy.com/ii/9ed012/93/b8/clip.gif"
-        )
-      ).toEqual([
-        {
-          url: "https://static2.klipy.com/ii/9ed012/93/b8/clip.gif",
-          isGif: true,
-          isImage: false,
-          gifUrl: "https://static2.klipy.com/ii/9ed012/93/b8/clip.gif",
-        },
-      ]);
-
-      // Share page HTML resolution (uses Discordbot UA so Klipy returns 200 + OG tags)
-      const tenorShare = await fetchTenorOrKlipyMedia(`${base}/view/goku-123`);
-      expect(seenUa).toContain("Discordbot");
-      expect(tenorShare).toEqual([
-        {
-          url: "https://media.tenor.com/XfrAAAPo/anime-goku.mp4",
-          isGif: true,
-          isImage: false,
-          gifUrl: "https://media1.tenor.com/m/XfrAAAAC/anime-goku.gif",
-        },
-      ]);
-
-      const klipyShare = await fetchTenorOrKlipyMedia(
-        `${base}/gifs/begone-witch`
-      );
-      expect(klipyShare).toEqual([
-        {
-          url: "https://static2.klipy.com/ii/hash/93/b8/anim.mp4",
-          isGif: true,
-          isImage: false,
-          gifUrl: "https://static2.klipy.com/ii/hash/93/b8/anim.gif",
-        },
-      ]);
-
-      expect(await fetchTenorOrKlipyMedia(`${base}/missing`)).toEqual([]);
-    } finally {
-      shareServer.stop(true);
     }
   });
 });
@@ -676,7 +597,7 @@ describe("FFmpeg Execution (8s Auto-Trim, Static 1-Frame GIF, Width & Errors)", 
     const width = bytes[6]! | (bytes[7]! << 8);
     expect(header).toBe("GIF89a");
     expect(width).toBe(160);
-    expect(bytes.byteLength).toBeLessThan(30 * 1024); // Very compact (<30KB)
+    expect(bytes.byteLength).toBeLessThan(30 * 1024);
 
     await cleanupFile(staticOutGif);
     expect(existsSync(staticOutGif)).toBe(false);
