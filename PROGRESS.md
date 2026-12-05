@@ -19,7 +19,7 @@
   - `twitter.ts`, `tiktok.ts`, `instagram.ts`, `facebook.ts`: Isolated per-platform extractors.
   - `index.ts`: Unified `fetchMediaFromUrl` host router.
 - `src/pipeline.ts`: Thin 3-line public barrel re-exporting `./media`, `./ffmpeg`, and `./extractors`.
-- `src/bot.ts` & `index.ts`: Discord event orchestration, parallel per-asset conversion, `<= 10 MB` / `<= 10-file` reply batching, and deterministic temp-file cleanup.
+- `src/bot.ts` & `index.ts`: Zero-cache `discord.js` client (`Options.cacheWithLimits`: `MessageManager: 0`, `UserManager`/`GuildMemberManager` keeping only `client.user`), parallel per-asset conversion, `<= 10 MB` / `<= 10-file` reply batching, and deterministic temp-file cleanup.
 - `tests/`: Domain-aligned test suites (`media.test.ts`, `extractors.test.ts`, `ffmpeg.test.ts`, `bot.test.ts`, `performance.test.ts`).
 
 ## 3. Containerization & CI/CD
@@ -28,22 +28,22 @@
 - **CD — Railway**: Auto-deploys directly from `adhamfaraitodi/fast-gif` (`main`) via `Dockerfile`.
 
 ## 4. Verification & Performance Benchmarks
-All **33/33 tests** (`197` assertions across 5 test files) and strict typechecks (`bun run typecheck`) pass:
+All **33/33 tests** (`199` assertions across 5 test files) and strict typechecks (`bun run typecheck`) pass:
 
 | Metric | Measured Locally | Target Budget |
 | :--- | :--- | :--- |
-| Plain chat ignore (`10,000` msgs, `://` fast-exit) | `~1.0 – 2.2 ms` (`~0.10 – 0.22 µs`/msg) | `< 200 ms` |
+| Plain chat ignore (`10,000` msgs, `://` fast-exit) | `~1.0 – 2.8 ms` (`~0.10 – 0.28 µs`/msg) | `< 200 ms` |
 | Regex X + TikTok + IG + FB match (`10,000` msgs) | `~8.0 – 10.0 ms` (`~0.80 – 1.00 µs`/msg) | `< 200 ms` |
 | Static `1200x1200` JPG -> `160px` 1-frame GIF | **`~61 ms` (`8.0 KB`)** | `< 1500 ms` (`< 50 KB`) |
-| Direct `1 MB` GIF pass-through / `15 MB` abort | `~4.1 ms` / `~10.8 ms` | `< 200 ms` |
+| Direct `1 MB` GIF pass-through / `15 MB` abort | `~3.5 ms` / `~8.2 ms` | `< 200 ms` |
 | Single `20s -> 8s` auto-trim (`720p` -> `160px` GIF) | `~180 ms` (`108.2 KB`) | `< 8000 ms` |
-| **4x** `20s -> 8s` `720p` burst (queued, max 2 concurrent) | **`~405 ms`** | `< 15000 ms` |
-| Peak Bun RSS (after 4x parallel) / Heap Used | `~65.0 MB` / `~7.5 MB` | `< 256 MB` |
-| `ffmpeg` / `ffprobe` peak RSS per process (`-threads 1`) | **`~37.5 MB`** Win / **`~98 MB`** static Linux | `< 130 MB` |
-| Worst-case total RAM (Bun + 2 concurrent media procs) | **`~140 MB`** Win / **`~260 MB`** static Linux | `< 340 MB` |
+| **4x** `20s -> 8s` `720p` burst (queued, max 2 concurrent) | **`~405 – 432 ms`** | `< 15000 ms` |
+| Peak Bun RSS (after 4x parallel) / Heap Used | `~65 – 68 MB` / `~8.9 MB` | `< 256 MB` |
+| `ffmpeg` / `ffprobe` peak RSS per process (`-threads 1`) | **`~37.7 MB`** Win / **`~98 MB`** static Linux | `< 130 MB` |
+| Worst-case total RAM (Bun + 2 concurrent media procs) | **`~143 MB`** Win / **`~260 MB`** static Linux | `< 340 MB` |
 
 ## 5. Sprint Checklist
 - [x] **Sprint 1**: Core bot, FxTwitter + VxTwitter extractor, 2-pass `160px` palette GIF, direct GIF pass-through (`<= 10 MB`), Docker, GitHub Actions CI, and Railway deployment.
 - [x] **Sprint 2**: Max video duration `20s` with `7s` auto-trim + parallel multi-asset processing & `10 MB` reply batching.
 - [x] **Sprint 3**: Static image -> 1-frame `160px` GIF, **TikTok** (`20s` timeout + 1x retry), **Instagram Reels & `/p/` image/carousel posts**, **Facebook Reels/Videos/Share posts**, link video acceptance raised to **`25s`** + **`8s`** auto-trim, **`@bot` user media upload / reply** (max **4** attachments, **`<= 4 MB`** per asset, **`<= 20s`** video acceptance, **`160px` GIF + static/animated WebP downscaler**), FFmpeg pinned to **`9.0.2`** in Docker & CI, and Railway RAM optimization (`FFMPEG_CONCURRENCY = 2`, `-threads 1`, `60s` timeout).
-- [x] **Sprint 4**: Modular refactor of `src/pipeline.ts` (`928` lines -> `media.ts`, `ffmpeg.ts`, `extractors/{ogp,twitter,tiktok,instagram,facebook,index}.ts`, and thin `pipeline.ts` barrel), domain test split (`tests/{media,extractors,ffmpeg}.test.ts`), global `max 2` limiter + `20s` timeout extended to `ffprobe`, and `://` fast-exit before URL regex matching.
+- [x] **Sprint 4**: Modular refactor of `src/pipeline.ts` (`928` lines -> `media.ts`, `ffmpeg.ts`, `extractors/{ogp,twitter,tiktok,instagram,facebook,index}.ts`, and thin `pipeline.ts` barrel), domain test split (`tests/{media,extractors,ffmpeg}.test.ts`), **zero-cache `discord.js`** (`Options.cacheWithLimits`), global `max 2` limiter + `20s` timeout extended to `ffprobe`, and `://` fast-exit before URL regex matching.

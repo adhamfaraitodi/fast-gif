@@ -3,17 +3,32 @@ import { existsSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Events, GatewayIntentBits } from "discord.js";
+import { Events, GatewayIntentBits, MessageManager } from "discord.js";
 import { createDiscordClient, isBotMentioned, processMessage } from "../src/bot";
 
 describe("Discord Client Setup", () => {
-  test("configures required Gateway intents and registers Ready + MessageCreate listeners", () => {
+  test("configures required Gateway intents, zero-cache memory limits, and registers Ready + MessageCreate listeners", () => {
     const client = createDiscordClient();
     expect(client.options.intents.has(GatewayIntentBits.Guilds)).toBe(true);
     expect(client.options.intents.has(GatewayIntentBits.GuildMessages)).toBe(true);
     expect(client.options.intents.has(GatewayIntentBits.MessageContent)).toBe(true);
     expect(client.listenerCount(Events.ClientReady)).toBe(1);
     expect(client.listenerCount(Events.MessageCreate)).toBe(1);
+
+    // Zero-cache Railway RAM guard: non-bot users and channel messages are never retained in heap
+    (client.users as unknown as { _add: (d: object, cache: boolean) => unknown })._add(
+      { id: "123456789", username: "chat_user", bot: false },
+      true
+    );
+    expect(client.users.cache.size).toBe(0);
+
+    const msgCache = client.options.makeCache?.(
+      MessageManager as never,
+      MessageManager as never,
+      MessageManager as never
+    ) as { maxSize?: number } | undefined;
+    expect(msgCache?.maxSize).toBe(0);
+
     client.destroy();
   });
 
