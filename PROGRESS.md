@@ -12,8 +12,8 @@
 - **Media Tools**: **FFmpeg `9.0.2`** (`ffmpeg` + `ffprobe`) for 2-pass custom-palette video/image/GIF/WebP conversion and fallback duration probing (`src/ffmpeg.ts`).
 
 ## 2. Modular Architecture (`src/` & `tests/`)
-- `src/media.ts`: Zero-dependency leaf module holding constants, shared interfaces, URL regex extractors (`extractSupportedUrls`, `extractTwitterUrls`), `isValidDuration`, and `extractUploadedMedia`.
-- `src/ffmpeg.ts`: `createLimiter` + `runFfmpeg` (**max `2` concurrent FFmpeg processes globally**, `-threads 1`, `60s` kill timeout), `convertToGif` (`8s` stream auto-trim, `160px` `10 FPS` 2-pass palette), `convertImageToGif` (1-frame `160px` GIF), `resizeGif` (`160px` animated GIF/WebP downscaler with `alpha_threshold=128`), `getVideoDuration`, `downloadDirectGif` (`<= 10 MB` + `GIF8` magic check), and `cleanupFile`.
+- `src/media.ts`: Zero-dependency leaf module holding constants, shared interfaces, URL regex extractors (`extractSupportedUrls`, `extractTwitterUrls` with `://` plain-chat fast-exit), `isValidDuration`, and `extractUploadedMedia`.
+- `src/ffmpeg.ts`: `createLimiter` + `withMediaSlot` (**max `2` concurrent `ffmpeg` + `ffprobe` processes globally**, `-threads 1`, `60s` `ffmpeg` & `20s` `ffprobe` kill timeouts), `convertToGif` (`8s` stream auto-trim, `160px` `10 FPS` 2-pass palette), `convertImageToGif` (1-frame `160px` GIF), `resizeGif` (`160px` animated GIF/WebP downscaler with `alpha_threshold=128`), `getVideoDuration`, `downloadDirectGif` (`<= 10 MB` + `GIF8` magic check), and `cleanupFile`.
 - `src/extractors/`:
   - `ogp.ts`: Shared `parseOgpMediaMeta` (HTML entity decoding + carousel poster deduplication) & `resolveMediaRedirect` used by Instagram & Facebook.
   - `twitter.ts`, `tiktok.ts`, `instagram.ts`, `facebook.ts`: Isolated per-platform extractors.
@@ -28,22 +28,22 @@
 - **CD — Railway**: Auto-deploys directly from `adhamfaraitodi/fast-gif` (`main`) via `Dockerfile`.
 
 ## 4. Verification & Performance Benchmarks
-All **32/32 tests** (`193` assertions across 5 test files) and strict typechecks (`bun run typecheck`) pass:
+All **33/33 tests** (`197` assertions across 5 test files) and strict typechecks (`bun run typecheck`) pass:
 
 | Metric | Measured Locally | Target Budget |
 | :--- | :--- | :--- |
-| Regex non-match (`10,000` msgs) | `~0.7 – 1.5 ms` (`~0.07 – 0.15 µs`/msg) | `< 200 ms` |
-| Regex X + TikTok + IG + FB match (`10,000` msgs) | `~7.0 – 11.0 ms` (`~0.70 – 1.10 µs`/msg) | `< 200 ms` |
-| Static `1200x1200` JPG -> `160px` 1-frame GIF | **`~60.6 ms` (`8.0 KB`)** | `< 1500 ms` (`< 50 KB`) |
-| Direct `1 MB` GIF pass-through / `15 MB` abort | `~3.9 ms` / `~8.5 ms` | `< 200 ms` |
-| Single `20s -> 8s` auto-trim (`720p` -> `160px` GIF) | `~170 ms` (`108.2 KB`) | `< 8000 ms` |
-| **4x** `20s -> 8s` `720p` burst (queued, max 2 concurrent) | **`~425 ms`** | `< 15000 ms` |
-| Peak Bun RSS (after 4x parallel) / Heap Used | `~65.6 MB` / `~9.48 MB` | `< 256 MB` |
-| FFmpeg peak RSS per process (`-threads 1`) | **`~37.8 MB`** Win / **`~98 MB`** static Linux | `< 130 MB` |
-| Worst-case total RAM (Bun + 2 concurrent FFmpeg) | **`~141 MB`** Win / **`~260 MB`** static Linux | `< 340 MB` |
+| Plain chat ignore (`10,000` msgs, `://` fast-exit) | `~1.0 – 2.2 ms` (`~0.10 – 0.22 µs`/msg) | `< 200 ms` |
+| Regex X + TikTok + IG + FB match (`10,000` msgs) | `~8.0 – 10.0 ms` (`~0.80 – 1.00 µs`/msg) | `< 200 ms` |
+| Static `1200x1200` JPG -> `160px` 1-frame GIF | **`~61 ms` (`8.0 KB`)** | `< 1500 ms` (`< 50 KB`) |
+| Direct `1 MB` GIF pass-through / `15 MB` abort | `~4.1 ms` / `~10.8 ms` | `< 200 ms` |
+| Single `20s -> 8s` auto-trim (`720p` -> `160px` GIF) | `~180 ms` (`108.2 KB`) | `< 8000 ms` |
+| **4x** `20s -> 8s` `720p` burst (queued, max 2 concurrent) | **`~405 ms`** | `< 15000 ms` |
+| Peak Bun RSS (after 4x parallel) / Heap Used | `~65.0 MB` / `~7.5 MB` | `< 256 MB` |
+| `ffmpeg` / `ffprobe` peak RSS per process (`-threads 1`) | **`~37.5 MB`** Win / **`~98 MB`** static Linux | `< 130 MB` |
+| Worst-case total RAM (Bun + 2 concurrent media procs) | **`~140 MB`** Win / **`~260 MB`** static Linux | `< 340 MB` |
 
 ## 5. Sprint Checklist
 - [x] **Sprint 1**: Core bot, FxTwitter + VxTwitter extractor, 2-pass `160px` palette GIF, direct GIF pass-through (`<= 10 MB`), Docker, GitHub Actions CI, and Railway deployment.
 - [x] **Sprint 2**: Max video duration `20s` with `7s` auto-trim + parallel multi-asset processing & `10 MB` reply batching.
 - [x] **Sprint 3**: Static image -> 1-frame `160px` GIF, **TikTok** (`20s` timeout + 1x retry), **Instagram Reels & `/p/` image/carousel posts**, **Facebook Reels/Videos/Share posts**, link video acceptance raised to **`25s`** + **`8s`** auto-trim, **`@bot` user media upload / reply** (max **4** attachments, **`<= 4 MB`** per asset, **`<= 20s`** video acceptance, **`160px` GIF + static/animated WebP downscaler**), FFmpeg pinned to **`9.0.2`** in Docker & CI, and Railway RAM optimization (`FFMPEG_CONCURRENCY = 2`, `-threads 1`, `60s` timeout).
-- [x] **Sprint 4**: Modular refactor of `src/pipeline.ts` (`928` lines -> `media.ts`, `ffmpeg.ts`, `extractors/{ogp,twitter,tiktok,instagram,facebook,index}.ts`, and thin `pipeline.ts` barrel) + domain test split (`tests/pipeline.test.ts` `1,344` lines -> `tests/{media,extractors,ffmpeg}.test.ts`) with 100% behavior & test preservation.
+- [x] **Sprint 4**: Modular refactor of `src/pipeline.ts` (`928` lines -> `media.ts`, `ffmpeg.ts`, `extractors/{ogp,twitter,tiktok,instagram,facebook,index}.ts`, and thin `pipeline.ts` barrel), domain test split (`tests/{media,extractors,ffmpeg}.test.ts`), global `max 2` limiter + `20s` timeout extended to `ffprobe`, and `://` fast-exit before URL regex matching.

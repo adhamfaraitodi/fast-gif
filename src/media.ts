@@ -13,10 +13,11 @@ export const MAX_GIF_WIDTH = 160;
 export const MAX_GIF_BYTES = 10 * 1024 * 1024; // 10 MB Discord attachment limit
 export const TIKTOK_TIMEOUT_MS = 20_000;
 
-// Railway RAM guard: max 2 ffmpeg processes x 1 decoder thread keeps RSS minimal.
+// Railway RAM guard: max 2 ffmpeg/ffprobe processes x 1 decoder thread keeps RSS minimal.
 export const FFMPEG_CONCURRENCY = 2;
 export const FFMPEG_THREADS = "1";
 export const FFMPEG_TIMEOUT_MS = 60_000; // kill hung ffmpeg so it can't hold a slot forever
+export const FFPROBE_TIMEOUT_MS = 20_000; // kill hung ffprobe on stalled CDN streams
 
 export const USER_AGENT =
   "fast-gif-discord-bot/1.0 (+https://github.com/adhamfaraitodi/fast-gif)";
@@ -66,6 +67,7 @@ export function isHttpUrl(value: unknown): value is string {
 }
 
 function extractUrlsByRegex(text: string, regex: RegExp): string[] {
+  if (!text.includes("://")) return [];
   const matches = text.match(regex);
   if (!matches) return [];
   const cleaned = matches.map((url) => url.replace(/[.,!?;:)\]]+$/, ""));

@@ -48,12 +48,16 @@ describe("URL Regex Extraction (Twitter/X, TikTok, Instagram & Facebook)", () =>
     ]);
   });
 
-  test("ignores Tenor, Klipy, and other unsupported or lookalike domains", () => {
+  test("ignores Tenor, Klipy, plain chat, and other unsupported or lookalike domains", () => {
     expect(
       extractTwitterUrls("Look (https://twitter.com/jack/status/20?s=20)!,;")
     ).toEqual(["https://twitter.com/jack/status/20?s=20"]);
+    expect(extractSupportedUrls("UPPER HTTPS://X.COM/u/status/777!")).toEqual([
+      "HTTPS://X.COM/u/status/777",
+    ]);
 
     expect(extractSupportedUrls("")).toEqual([]);
+    expect(extractSupportedUrls("plain chat message without any scheme")).toEqual([]);
     expect(
       extractSupportedUrls(
         [

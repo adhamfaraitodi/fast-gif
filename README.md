@@ -9,7 +9,7 @@ Discord bot (Bun + `discord.js` + FFmpeg) that passively converts **Twitter/X**,
   - **Images** -> 1-frame `160px` GIF.
   - **GIFs & WebP (static or animated, e.g. saved Discord emoji)** -> downscaled to max `160px` GIF (preserving animation & transparency).
   - **Videos (`<= 20s`)** -> auto-trimmed to `8s` `160px` GIF.
-- **Railway RAM Guard & Multi-Asset Batching**: Caps global FFmpeg concurrency (`FFMPEG_CONCURRENCY = 2`, `-threads 1`, `60s` kill timeout), splits replies into `<= 10 MB` / `<= 10-file` batches, and cleans up all temporary files.
+- **Railway RAM Guard & Multi-Asset Batching**: Caps global `ffmpeg` + `ffprobe` concurrency (`FFMPEG_CONCURRENCY = 2`, `-threads 1`, `60s`/`20s` kill timeouts), short-circuits plain chat without `://`, splits replies into `<= 10 MB` / `<= 10-file` batches, and cleans up all temporary files.
 
 ## Sprint Changelog
 
@@ -18,7 +18,7 @@ Discord bot (Bun + `discord.js` + FFmpeg) that passively converts **Twitter/X**,
 | **Sprint 1** | Core Bot & Twitter/X MVP | Passive `x.com` / `twitter.com` listener, FxTwitter + VxTwitter fallback, `<= 15s` video -> `160px` `10 FPS` 2-pass custom-palette GIF, direct Twitter `.gif` pass-through (`<= 10 MB`), Dockerfile, GitHub Actions CI (`actions/checkout@v5`), and Railway CD. |
 | **Sprint 2** | Auto-Trim & Multi-Asset | Raised video acceptance to `20s` with `7s` stream auto-trim (`-t` before `-i`), parallel multi-asset tweet & quote-tweet processing, and `<= 10 MB` / `<= 10-file` Discord reply batching. |
 | **Sprint 3** | Multi-Platform, `@bot` Uploads, WebP & Railway Optimization | Added **TikTok** (`20s` timeout + 1x retry), **Instagram** (`/reel/`, `/p/` image & carousel posts, `?img_index=N`, `/share/`), & **Facebook** (`/share/r|v|p/`, `/reel/`, `/watch`, `fb.watch`); raised link video limit to **`25s`** (`8s` auto-trim); static image -> 1-frame `160px` GIF; **`@bot` user upload / reply** (max 4 files, `<= 4 MB` each, `<= 20s` video, **`160px` GIF + static/animated WebP downscaler**); pinned static **FFmpeg `9.0.2`** (`webp_anim`); and added global Railway RAM limiter (`max 2` FFmpeg processes, `-threads 1`). |
-| **Sprint 4** | Modular Architecture & Test Suite Split | Split monolithic `src/pipeline.ts` (`928` lines) into single-responsibility modules (`src/media.ts`, `src/ffmpeg.ts`, `src/extractors/{ogp,twitter,tiktok,instagram,facebook,index}.ts` + thin `src/pipeline.ts` barrel), deduplicated Fx/VxTwitter & Instagram/Facebook OGP parsers, and split `tests/pipeline.test.ts` (`1,344` lines) into `tests/{media,extractors,ffmpeg}.test.ts`. |
+| **Sprint 4** | Modular Architecture, Test Split & `ffprobe` Hardening | Split monolithic `src/pipeline.ts` (`928` lines) into `src/media.ts`, `src/ffmpeg.ts`, `src/extractors/{ogp,twitter,tiktok,instagram,facebook,index}.ts` + thin `src/pipeline.ts` barrel; split `tests/pipeline.test.ts` (`1,344` lines) into `tests/{media,extractors,ffmpeg}.test.ts`; routed `ffprobe` (`getVideoDuration`) through the global `max 2` process limiter with `20s` timeout; and added `://` fast-exit before URL regex matching. |
 
 ## Project Structure
 

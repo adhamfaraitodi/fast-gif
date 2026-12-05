@@ -9,6 +9,7 @@ import {
   convertToGif,
   createLimiter,
   downloadDirectGif,
+  ffmpegStats,
   getVideoDuration,
   resizeGif,
 } from "../src/ffmpeg";
@@ -347,6 +348,18 @@ describe("FFmpeg Execution (8s Auto-Trim, Static 1-Frame GIF, 160px GIF Downscal
     expect(outputDuration).toBeGreaterThanOrEqual(7.8);
     expect(outputDuration).toBeLessThanOrEqual(8.2);
     await cleanupFile(trimmedGif);
+  });
+
+  test("caps concurrent ffprobe getVideoDuration bursts via global ffmpegSlot (<= 2)", async () => {
+    ffmpegStats.peakActive = 0;
+    const durations = await Promise.all([
+      getVideoDuration(sampleMp4),
+      getVideoDuration(sampleMp4),
+      getVideoDuration(sampleMp4),
+      getVideoDuration(sampleMp4),
+    ]);
+    expect(durations).toHaveLength(4);
+    expect(ffmpegStats.peakActive).toBe(2);
   });
 
   test("throws clean errors on corrupt/missing media and deletes partial output file", async () => {

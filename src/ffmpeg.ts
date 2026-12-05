@@ -6,6 +6,7 @@ import {
   FFMPEG_CONCURRENCY,
   FFMPEG_THREADS,
   FFMPEG_TIMEOUT_MS,
+  FFPROBE_TIMEOUT_MS,
   MAX_GIF_BYTES,
   MAX_GIF_DURATION_SECONDS,
   MAX_GIF_WIDTH,
@@ -31,8 +32,27 @@ export function createLimiter(max: number) {
 
 const ffmpegSlot = createLimiter(FFMPEG_CONCURRENCY);
 
-/** Observability for perf tests: peak concurrent ffmpeg processes & peak RSS (bytes). */
+/** Observability for perf tests: peak concurrent ffmpeg/ffprobe processes & peak RSS (bytes). */
 export const ffmpegStats = { active: 0, peakActive: 0, peakRssBytes: 0 };
+
+function withMediaSlot<T>(task: () => Promise<T>): Promise<T> {
+  return ffmpegSlot(async () => {
+    ffmpegStats.active++;
+    ffmpegStats.peakActive = Math.max(ffmpegStats.peakActive, ffmpegStats.active);
+    try {
+      return await task();
+    } finally {
+      ffmpegStats.active--;
+    }
+  });
+}
+
+function recordMaxRss(proc: {
+  resourceUsage?: () => { maxRSS?: number | bigint } | undefined;
+}) {
+  const maxRss = Number(proc.resourceUsage?.()?.maxRSS ?? 0);
+  ffmpegStats.peakRssBytes = Math.max(ffmpegStats.peakRssBytes, maxRss);
+}
 
 function tempGifPath(): string {
   return join(tmpdir(), `fast-gif-${crypto.randomUUID()}.gif`);
@@ -43,29 +63,22 @@ function runFfmpeg(
   outputPath: string,
   errorLabel: string
 ): Promise<string> {
-  return ffmpegSlot(async () => {
-    ffmpegStats.active++;
-    ffmpegStats.peakActive = Math.max(ffmpegStats.peakActive, ffmpegStats.active);
-    try {
-      const proc = Bun.spawn(
-        ["ffmpeg", "-y", "-v", "error", "-threads", FFMPEG_THREADS, ...args, outputPath],
-        { stdout: "ignore", stderr: "pipe", timeout: FFMPEG_TIMEOUT_MS }
-      );
-      const [stderr, exitCode] = await Promise.all([
-        new Response(proc.stderr).text(),
-        proc.exited,
-      ]);
-      const maxRss = Number(proc.resourceUsage()?.maxRSS ?? 0);
-      ffmpegStats.peakRssBytes = Math.max(ffmpegStats.peakRssBytes, maxRss);
+  return withMediaSlot(async () => {
+    const proc = Bun.spawn(
+      ["ffmpeg", "-y", "-v", "error", "-threads", FFMPEG_THREADS, ...args, outputPath],
+      { stdout: "ignore", stderr: "pipe", timeout: FFMPEG_TIMEOUT_MS }
+    );
+    const [stderr, exitCode] = await Promise.all([
+      new Response(proc.stderr).text(),
+      proc.exited,
+    ]);
+    recordMaxRss(proc);
 
-      if (exitCode !== 0) {
-        await cleanupFile(outputPath);
-        throw new Error(`${errorLabel} (${exitCode}): ${stderr.trim()}`);
-      }
-      return outputPath;
-    } finally {
-      ffmpegStats.active--;
+    if (exitCode !== 0) {
+      await cleanupFile(outputPath);
+      throw new Error(`${errorLabel} (${exitCode}): ${stderr.trim()}`);
     }
+    return outputPath;
   });
 }
 
@@ -128,36 +141,39 @@ export async function resizeGif(
 }
 
 export async function getVideoDuration(mediaUrlOrPath: string): Promise<number> {
-  const proc = Bun.spawn(
-    [
-      "ffprobe",
-      "-v",
-      "error",
-      "-show_entries",
-      "format=duration",
-      "-of",
-      "default=noprint_wrappers=1:nokey=1",
-      mediaUrlOrPath,
-    ],
-    { stdout: "pipe", stderr: "pipe" }
-  );
+  return withMediaSlot(async () => {
+    const proc = Bun.spawn(
+      [
+        "ffprobe",
+        "-v",
+        "error",
+        "-show_entries",
+        "format=duration",
+        "-of",
+        "default=noprint_wrappers=1:nokey=1",
+        mediaUrlOrPath,
+      ],
+      { stdout: "pipe", stderr: "pipe", timeout: FFPROBE_TIMEOUT_MS }
+    );
 
-  const [stdout, stderr, exitCode] = await Promise.all([
-    new Response(proc.stdout).text(),
-    new Response(proc.stderr).text(),
-    proc.exited,
-  ]);
+    const [stdout, stderr, exitCode] = await Promise.all([
+      new Response(proc.stdout).text(),
+      new Response(proc.stderr).text(),
+      proc.exited,
+    ]);
+    recordMaxRss(proc);
 
-  if (exitCode !== 0) {
-    throw new Error(`ffprobe failed (${exitCode}): ${stderr.trim()}`);
-  }
+    if (exitCode !== 0) {
+      throw new Error(`ffprobe failed (${exitCode}): ${stderr.trim()}`);
+    }
 
-  const duration = Number.parseFloat(stdout.trim());
-  if (!Number.isFinite(duration)) {
-    throw new Error(`Invalid duration output from ffprobe: "${stdout.trim()}"`);
-  }
+    const duration = Number.parseFloat(stdout.trim());
+    if (!Number.isFinite(duration)) {
+      throw new Error(`Invalid duration output from ffprobe: "${stdout.trim()}"`);
+    }
 
-  return duration;
+    return duration;
+  });
 }
 
 export async function downloadDirectGif(
