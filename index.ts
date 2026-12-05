@@ -1,4 +1,4 @@
-import { createDiscordClient } from "./src/bot";
+import { createDiscordClient, registerGracefulShutdown } from "./src/bot";
 
 const token = process.env.DISCORD_TOKEN;
 if (!token) {
@@ -6,13 +6,14 @@ if (!token) {
   process.exit(1);
 }
 
-// Render Free "Web Service" requires an open HTTP port to pass health scans
-if (process.env.PORT) {
-  Bun.serve({
-    port: Number(process.env.PORT),
-    fetch: () => new Response("OK"),
-  });
-}
+// Optional HTTP health server when PORT is set by PaaS environments
+const healthServer = process.env.PORT
+  ? Bun.serve({
+      port: Number(process.env.PORT),
+      fetch: () => new Response("OK"),
+    })
+  : null;
 
 const client = createDiscordClient();
+registerGracefulShutdown(client, healthServer);
 await client.login(token);

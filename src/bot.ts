@@ -269,3 +269,33 @@ export function createDiscordClient(): Client {
 
   return client;
 }
+
+/**
+ * Closes the Discord gateway immediately on `SIGTERM`/`SIGINT` so Railway rolling
+ * deploys never run two active listeners at once (preventing duplicate GIF replies).
+ */
+export function registerGracefulShutdown(
+  client: { destroy: () => unknown },
+  server?: { stop: (closeActiveConnections?: boolean) => unknown } | null,
+  exitFn: (code: number) => void = (code) => process.exit(code)
+): (signal: string) => Promise<void> {
+  let shuttingDown = false;
+  const shutdown = async (signal: string): Promise<void> => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    process.off("SIGTERM", onSigterm);
+    process.off("SIGINT", onSigint);
+    console.log(`[fast-gif] Received ${signal}, disconnecting Discord gateway...`);
+    try {
+      server?.stop(true);
+      await client.destroy();
+    } finally {
+      exitFn(0);
+    }
+  };
+  const onSigterm = () => void shutdown("SIGTERM");
+  const onSigint = () => void shutdown("SIGINT");
+  process.once("SIGTERM", onSigterm);
+  process.once("SIGINT", onSigint);
+  return shutdown;
+}

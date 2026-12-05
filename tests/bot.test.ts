@@ -4,7 +4,12 @@ import { writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Events, GatewayIntentBits, MessageManager } from "discord.js";
-import { createDiscordClient, isBotMentioned, processMessage } from "../src/bot";
+import {
+  createDiscordClient,
+  isBotMentioned,
+  processMessage,
+  registerGracefulShutdown,
+} from "../src/bot";
 
 describe("Discord Client Setup", () => {
   test("configures required Gateway intents, zero-cache memory limits, and registers Ready + MessageCreate listeners", () => {
@@ -39,6 +44,40 @@ describe("Discord Client Setup", () => {
     expect(isBotMentioned("<@&999>", "999")).toBe(false);
     expect(isBotMentioned("no mention here", "999")).toBe(false);
     expect(isBotMentioned("<@999>", undefined)).toBe(false);
+  });
+
+  test("registerGracefulShutdown destroys Discord client and HTTP server once on SIGTERM/SIGINT", async () => {
+    const sigtermBefore = process.listenerCount("SIGTERM");
+    const sigintBefore = process.listenerCount("SIGINT");
+    let destroyCalls = 0;
+    let stopCalls = 0;
+    const exitCodes: number[] = [];
+
+    const shutdown = registerGracefulShutdown(
+      {
+        destroy: async () => {
+          destroyCalls++;
+          await Bun.sleep(5);
+        },
+      },
+      {
+        stop: () => {
+          stopCalls++;
+        },
+      },
+      (code) => exitCodes.push(code)
+    );
+
+    expect(process.listenerCount("SIGTERM")).toBe(sigtermBefore + 1);
+    expect(process.listenerCount("SIGINT")).toBe(sigintBefore + 1);
+
+    await Promise.all([shutdown("SIGTERM"), shutdown("SIGINT")]);
+
+    expect(destroyCalls).toBe(1);
+    expect(stopCalls).toBe(1);
+    expect(exitCodes).toEqual([0]);
+    expect(process.listenerCount("SIGTERM")).toBe(sigtermBefore);
+    expect(process.listenerCount("SIGINT")).toBe(sigintBefore);
   });
 });
 
