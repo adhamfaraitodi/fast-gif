@@ -166,9 +166,28 @@ describe("User Uploaded Attachment Extraction (Max 4 Media Items, <= 4 MB Each)"
         isImage: false,
       },
       {
+        // Uploaded WebP (static or animated) -> resizeGif path, keeps animation
         url: "https://cdn.discordapp.com/attachments/1/unknown_blob",
-        isGif: false,
-        isImage: true,
+        isGif: true,
+        isImage: false,
+      },
+    ]);
+  });
+
+  test("routes image/webp uploads (static or animated emoji) to the GIF resize path", () => {
+    expect(
+      extractUploadedMedia([
+        {
+          url: "https://cdn.discordapp.com/emojis/123.webp?animated=true",
+          contentType: "image/webp",
+          size: 40 * 1024,
+        },
+      ])
+    ).toEqual([
+      {
+        url: "https://cdn.discordapp.com/emojis/123.webp?animated=true",
+        isGif: true,
+        isImage: false,
       },
     ]);
   });
@@ -620,6 +639,8 @@ describe("FFmpeg Execution (8s Auto-Trim, Static 1-Frame GIF, 160px GIF Downscal
   const staticOutGif = join(tmpdir(), `fast-gif-static-out-${process.pid}.gif`);
   const resizedOutGif = join(tmpdir(), `fast-gif-resized-out-${process.pid}.gif`);
   const failedGif = join(tmpdir(), `fast-gif-failed-out-${process.pid}.gif`);
+  const animWebp = join(tmpdir(), `fast-gif-anim-in-${process.pid}.webp`);
+  const webpOutGif = join(tmpdir(), `fast-gif-webp-out-${process.pid}.gif`);
 
   beforeAll(async () => {
     const genVideo = async (size: string, duration: number, out: string) => {
@@ -678,7 +699,26 @@ describe("FFmpeg Execution (8s Auto-Trim, Static 1-Frame GIF, 160px GIF Downscal
         throw new Error("Failed to generate fixture GIF");
       }
     };
+    const genAnimWebp = async () => {
+      const proc = Bun.spawn([
+        "ffmpeg",
+        "-y",
+        "-v",
+        "error",
+        "-f",
+        "lavfi",
+        "-i",
+        "testsrc=duration=1:size=320x240:rate=10",
+        "-loop",
+        "0",
+        animWebp,
+      ]);
+      if ((await proc.exited) !== 0) {
+        throw new Error("Failed to generate fixture animated WebP");
+      }
+    };
     await Promise.all([
+      genAnimWebp(),
       genVideo("512x288", 1.5, sampleMp4),
       genVideo("120x90", 1.5, narrowMp4),
       genVideo("320x180", 14, long14sMp4),
@@ -703,6 +743,8 @@ describe("FFmpeg Execution (8s Auto-Trim, Static 1-Frame GIF, 160px GIF Downscal
         staticOutGif,
         resizedOutGif,
         failedGif,
+        animWebp,
+        webpOutGif,
       ].map((p) => rm(p, { force: true }))
     );
   });
@@ -759,6 +801,33 @@ describe("FFmpeg Execution (8s Auto-Trim, Static 1-Frame GIF, 160px GIF Downscal
 
     await cleanupFile(resizedOutGif);
     expect(existsSync(resizedOutGif)).toBe(false);
+  });
+
+  test("converts animated WebP to animated max-160px GIF via resizeGif", async () => {
+    await resizeGif(animWebp, webpOutGif);
+    const bytes = await Bun.file(webpOutGif).bytes();
+    expect(new TextDecoder().decode(bytes.subarray(0, 6))).toBe("GIF89a");
+    expect(bytes[6]! | (bytes[7]! << 8)).toBe(160);
+
+    const probe = Bun.spawn(
+      [
+        "ffprobe",
+        "-v",
+        "error",
+        "-count_frames",
+        "-select_streams",
+        "v:0",
+        "-show_entries",
+        "stream=nb_read_frames",
+        "-of",
+        "csv=p=0",
+        webpOutGif,
+      ],
+      { stdout: "pipe" }
+    );
+    const frames = Number((await new Response(probe.stdout).text()).trim());
+    expect(frames).toBeGreaterThan(1);
+    await cleanupFile(webpOutGif);
   });
 
   test("does not upscale videos narrower than 160px", async () => {

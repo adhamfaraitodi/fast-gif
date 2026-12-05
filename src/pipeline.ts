@@ -129,7 +129,6 @@ const RASTER_IMAGE_MIMES = new Set([
   "image/jpeg",
   "image/jpg",
   "image/png",
-  "image/webp",
   "image/bmp",
 ]);
 
@@ -156,9 +155,11 @@ export function extractUploadedMedia(
 
     if (
       mime === "image/gif" ||
-      (noSpecificMime && /\.gif(?:$|[?#])/i.test(nameOrUrl))
+      mime === "image/webp" ||
+      (noSpecificMime && /\.(?:gif|webp)(?:$|[?#])/i.test(nameOrUrl))
     ) {
-      // Omit gifUrl so user-uploaded GIFs are downscaled to 160px via resizeGif
+      // GIF + WebP (static or animated) -> resizeGif (160px, keeps frames & alpha).
+      // Omit gifUrl so they are never passed through un-resized.
       results.push({
         url: att.url,
         isGif: true,
@@ -166,7 +167,7 @@ export function extractUploadedMedia(
       });
     } else if (
       RASTER_IMAGE_MIMES.has(mime) ||
-      (noSpecificMime && /\.(?:jpe?g|png|webp|bmp)(?:$|[?#])/i.test(nameOrUrl))
+      (noSpecificMime && /\.(?:jpe?g|png|bmp)(?:$|[?#])/i.test(nameOrUrl))
     ) {
       results.push({
         url: att.url,

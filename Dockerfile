@@ -1,8 +1,12 @@
 FROM oven/bun:latest
 
+# Static FFmpeg 9.0.2 (same as local dev) — native animated WebP (webp_anim) decoder
+COPY --from=mwader/static-ffmpeg:9.0.2-1 /ffmpeg /ffprobe /usr/local/bin/
+
 RUN apt-get update \
-  && apt-get install -y --no-install-recommends ffmpeg ca-certificates \
-  && rm -rf /var/lib/apt/lists/*
+  && apt-get install -y --no-install-recommends ca-certificates \
+  && rm -rf /var/lib/apt/lists/* \
+  && ffmpeg -hide_banner -decoders | grep -q webp_anim
 
 WORKDIR /app
 

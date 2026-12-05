@@ -23,10 +23,14 @@ jobs:
         with:
           bun-version: latest
 
-      - name: Ensure FFmpeg is installed
+      - name: Install FFmpeg 9.0.2 (same static build as Dockerfile)
         run: |
-          command -v ffmpeg >/dev/null && command -v ffprobe >/dev/null || \
-            (sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg)
+          id=$(docker create mwader/static-ffmpeg:9.0.2-1)
+          sudo docker cp "$id:/ffmpeg" /usr/local/bin/ffmpeg
+          sudo docker cp "$id:/ffprobe" /usr/local/bin/ffprobe
+          docker rm "$id"
+          ffmpeg -hide_banner -version | head -n 1
+          ffmpeg -hide_banner -decoders | grep -q webp_anim
 
       - name: Install dependencies
         run: bun install --frozen-lockfile

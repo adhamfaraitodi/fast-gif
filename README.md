@@ -7,13 +7,13 @@ Discord bot (Bun + `discord.js` + FFmpeg) that passively converts **Twitter/X** 
 - **Static Images -> 1-Frame GIF**: Converts static Twitter/X photos and TikTok photo-carousel slides into compact (`~8 KB`) max `160px` 1-frame `.gif` files so Discord renders the ⭐ **Add to Favorites** button (free sticker behavior).
 - **User Media Upload (`@bot` mention, max 4 attachments, `<= 4 MB` each)**: Upload images, GIFs, or videos with `@bot` (or reply to an existing media message with `@bot`) to convert up to **4 media attachments** concurrently:
   - **Images** -> 1-frame `160px` GIF.
-  - **GIFs** -> downscaled to max `160px` GIF (preserving animation & transparency).
+  - **GIFs & WebP (static or animated, e.g. saved Discord emoji)** -> downscaled to max `160px` GIF (preserving animation & transparency).
   - **Videos (`<= 20s`)** -> auto-trimmed to `8s` `160px` GIF.
 - **Parallel Multi-Asset Processing**: Processes attachments concurrently, splits replies into `<= 10 MB` / `<= 10-file` batches, and cleans up all temporary files.
 
 ## Local Setup
 
-1. Ensure **Bun** (`>= 1.4`) and **FFmpeg** (`ffmpeg` + `ffprobe`) are installed.
+1. Ensure **Bun** (`>= 1.4`) and **FFmpeg `>= 8`** (`ffmpeg` + `ffprobe`, needs the native `webp_anim` decoder; Docker/CI use static `9.0.2`) are installed.
 2. Copy `.env.example` to `.env` and fill in `DISCORD_TOKEN` (enable **Message Content Intent** in Discord Developer Portal).
 3. Install & run:
 
