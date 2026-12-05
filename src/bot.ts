@@ -2,10 +2,12 @@ import { Client, Events, GatewayIntentBits } from "discord.js";
 import {
   MAX_GIF_BYTES,
   cleanupFile,
+  convertImageToGif,
   convertToGif,
   downloadDirectGif,
-  extractTwitterUrls,
-  fetchTwitterMedia,
+  extractSupportedUrls,
+  fetchMediaFromUrl,
+  type fetchTwitterMedia,
   getVideoDuration,
   isValidDuration,
 } from "./pipeline";
@@ -20,10 +22,12 @@ export interface IncomingMessage {
 }
 
 export interface PipelineDeps {
+  fetchMediaFromUrl?: typeof fetchMediaFromUrl;
   fetchTwitterMedia?: typeof fetchTwitterMedia;
   downloadDirectGif?: typeof downloadDirectGif;
   getVideoDuration?: typeof getVideoDuration;
   convertToGif?: typeof convertToGif;
+  convertImageToGif?: typeof convertImageToGif;
 }
 
 const MAX_FILES_PER_REPLY = 10;
@@ -63,13 +67,15 @@ export async function processMessage(
 ): Promise<void> {
   if (message.author.bot) return;
 
-  const urls = extractTwitterUrls(message.content);
+  const urls = extractSupportedUrls(message.content);
   if (urls.length === 0) return;
 
-  const resolveMedia = deps.fetchTwitterMedia ?? fetchTwitterMedia;
+  const resolveMedia =
+    deps.fetchMediaFromUrl ?? deps.fetchTwitterMedia ?? fetchMediaFromUrl;
   const fetchDirectGif = deps.downloadDirectGif ?? downloadDirectGif;
   const probeDuration = deps.getVideoDuration ?? getVideoDuration;
   const makeGif = deps.convertToGif ?? convertToGif;
+  const makeImageGif = deps.convertImageToGif ?? convertImageToGif;
 
   for (const url of urls) {
     const createdFiles: string[] = [];
@@ -80,16 +86,27 @@ export async function processMessage(
       const results = await Promise.all(
         mediaList.map(async (media): Promise<string | null> => {
           try {
-            // Twitter GIFs: download GIF directly with size check only (no ffprobe/ffmpeg)
+            // Direct GIFs (Twitter/Tenor/Klipy): download with size check only (no ffprobe/ffmpeg)
             if (media.isGif && media.gifUrl) {
               const direct = await fetchDirectGif(media.gifUrl);
               if (direct.status === "ok") {
                 createdFiles.push(direct.path);
                 return direct.path;
               }
-              if (direct.status === "too_large") {
+              if (
+                direct.status === "too_large" ||
+                media.url === media.gifUrl ||
+                /\.gif(?:$|[?#])/i.test(media.url)
+              ) {
                 return null;
               }
+            }
+
+            // Static photos/images -> compact 1-frame 160px GIF (free Discord Favorite/sticker)
+            if (media.isImage) {
+              const path = await makeImageGif(media.url);
+              createdFiles.push(path);
+              return path;
             }
 
             const duration =

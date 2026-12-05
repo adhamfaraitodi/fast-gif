@@ -6,15 +6,17 @@ import { join } from "node:path";
 import { processMessage } from "../src/bot";
 import {
   cleanupFile,
+  convertImageToGif,
   convertToGif,
   downloadDirectGif,
-  extractTwitterUrls,
+  extractSupportedUrls,
   fetchTwitterMedia,
   getVideoDuration,
 } from "../src/pipeline";
 
-describe("Performance Benchmarks", () => {
-  const sample15sMp4 = join(tmpdir(), `fast-gif-perf-15s-${process.pid}.mp4`);
+describe("Performance Benchmarks (Sprint 3)", () => {
+  const sample20sMp4 = join(tmpdir(), `fast-gif-perf-20s-${process.pid}.mp4`);
+  const sampleStaticJpg = join(tmpdir(), `fast-gif-perf-img-${process.pid}.jpg`);
   const sample1MbGif = new Uint8Array(1024 * 1024);
   sample1MbGif.set([0x47, 0x49, 0x46, 0x38, 0x39, 0x61]); // GIF89a
 
@@ -22,7 +24,7 @@ describe("Performance Benchmarks", () => {
   let apiUrl = "";
 
   beforeAll(async () => {
-    const proc = Bun.spawn([
+    const genVid = Bun.spawn([
       "ffmpeg",
       "-y",
       "-v",
@@ -30,17 +32,31 @@ describe("Performance Benchmarks", () => {
       "-f",
       "lavfi",
       "-i",
-      "testsrc=duration=15:size=1280x720:rate=30",
+      "testsrc=duration=20:size=1280x720:rate=30",
       "-c:v",
       "libx264",
       "-preset",
       "ultrafast",
       "-pix_fmt",
       "yuv420p",
-      sample15sMp4,
+      sample20sMp4,
     ]);
-    if ((await proc.exited) !== 0) {
-      throw new Error("Failed to generate 15s HD benchmark MP4");
+    const genImg = Bun.spawn([
+      "ffmpeg",
+      "-y",
+      "-v",
+      "error",
+      "-f",
+      "lavfi",
+      "-i",
+      "testsrc=duration=0.1:size=1200x1200:rate=1",
+      "-frames:v",
+      "1",
+      sampleStaticJpg,
+    ]);
+    const [vidCode, imgCode] = await Promise.all([genVid.exited, genImg.exited]);
+    if (vidCode !== 0 || imgCode !== 0) {
+      throw new Error("Failed to generate Sprint 3 benchmark fixtures");
     }
 
     server = Bun.serve({
@@ -56,7 +72,7 @@ describe("Performance Benchmarks", () => {
                   {
                     type: "video",
                     url: `http://127.0.0.1:${server.port}/video.mp4?v=1`,
-                    duration: 15.0,
+                    duration: 20.0,
                   },
                 ],
               },
@@ -71,15 +87,20 @@ describe("Performance Benchmarks", () => {
                 videos: [1, 2, 3, 4].map((n) => ({
                   type: "video",
                   url: `http://127.0.0.1:${server.port}/video.mp4?v=${n}`,
-                  duration: 15.0,
+                  duration: 20.0,
                 })),
               },
             },
           });
         }
         if (url.pathname === "/video.mp4") {
-          return new Response(Bun.file(sample15sMp4), {
+          return new Response(Bun.file(sample20sMp4), {
             headers: { "Content-Type": "video/mp4" },
+          });
+        }
+        if (url.pathname === "/photo.jpg") {
+          return new Response(Bun.file(sampleStaticJpg), {
+            headers: { "Content-Type": "image/jpeg" },
           });
         }
         if (url.pathname === "/direct-1mb.gif") {
@@ -108,31 +129,34 @@ describe("Performance Benchmarks", () => {
 
   afterAll(async () => {
     server?.stop(true);
-    await rm(sample15sMp4, { force: true });
+    await Promise.all([
+      rm(sample20sMp4, { force: true }),
+      rm(sampleStaticJpg, { force: true }),
+    ]);
   });
 
-  test("hot-path message filtering handles 10,000 messages under 200ms", async () => {
+  test("hot-path multi-platform URL filtering handles 10,000 messages under 200ms", async () => {
     const iterations = 10_000;
 
     const t0 = performance.now();
     for (let i = 0; i < iterations; i++) {
-      extractTwitterUrls("hey everyone how is your day going? check https://youtube.com/watch?v=123");
+      extractSupportedUrls("hey everyone how is your day going? check https://youtube.com/watch?v=123");
     }
     const nonMatchMs = performance.now() - t0;
 
     const t1 = performance.now();
     for (let i = 0; i < iterations; i++) {
-      extractTwitterUrls(
-        "compare ||https://x.com/user/status/1234567890123456789?s=20|| and <https://twitter.com/u/status/987654321>!"
+      extractSupportedUrls(
+        "||https://x.com/u/status/1|| https://vt.tiktok.com/ZSY1/ https://tenor.com/view/cat-1 <https://klipy.com/gifs/dog>!"
       );
     }
-    const multiMatchMs = performance.now() - t1;
+    const multiPlatformMs = performance.now() - t1;
 
     const t2 = performance.now();
     for (let i = 0; i < iterations; i++) {
       await processMessage({
         author: { bot: false },
-        content: "regular chat message with no twitter links",
+        content: "regular chat message with no supported links",
         reply: async () => {},
       });
     }
@@ -143,9 +167,9 @@ describe("Performance Benchmarks", () => {
         "Total (ms)": Number(nonMatchMs.toFixed(2)),
         "Per msg (us)": Number(((nonMatchMs * 1000) / iterations).toFixed(3)),
       },
-      "Regex multi+spoiler match (10k msgs)": {
-        "Total (ms)": Number(multiMatchMs.toFixed(2)),
-        "Per msg (us)": Number(((multiMatchMs * 1000) / iterations).toFixed(3)),
+      "Regex 4-platform match (10k msgs)": {
+        "Total (ms)": Number(multiPlatformMs.toFixed(2)),
+        "Per msg (us)": Number(((multiPlatformMs * 1000) / iterations).toFixed(3)),
       },
       "processMessage ignore (10k msgs)": {
         "Total (ms)": Number(ignoredMsgMs.toFixed(2)),
@@ -154,18 +178,22 @@ describe("Performance Benchmarks", () => {
     });
 
     expect(nonMatchMs).toBeLessThan(200);
-    expect(multiMatchMs).toBeLessThan(200);
+    expect(multiPlatformMs).toBeLessThan(200);
     expect(ignoredMsgMs).toBeLessThan(200);
   });
 
-  test("direct GIF pass-through (1MB download & 15MB early-abort) completes in < 200ms with zero FFmpeg", async () => {
+  test("static 1200x1200 JPG -> 160px 1-frame GIF & direct GIF pass-through meet speed and size budgets", async () => {
+    const tImg = performance.now();
+    const imgGifPath = await convertImageToGif(`${apiUrl}/photo.jpg`);
+    const imgMs = performance.now() - tImg;
+    const imgGifKb = Bun.file(imgGifPath).size / 1024;
+    await cleanupFile(imgGifPath);
+
     const tOk = performance.now();
     const okRes = await downloadDirectGif(`${apiUrl}/direct-1mb.gif`);
     const okMs = performance.now() - tOk;
     expect(okRes.status).toBe("ok");
-    if (okRes.status === "ok") {
-      await cleanupFile(okRes.path);
-    }
+    if (okRes.status === "ok") await cleanupFile(okRes.path);
 
     const tReject = performance.now();
     const rejectRes = await downloadDirectGif(`${apiUrl}/direct-15mb.gif`);
@@ -173,15 +201,21 @@ describe("Performance Benchmarks", () => {
     expect(rejectRes).toEqual({ status: "too_large" });
 
     console.table({
+      "Static 1200px JPG -> 160px 1-frame GIF": {
+        Value: `${imgMs.toFixed(2)} ms (${imgGifKb.toFixed(1)} KB)`,
+        Budget: "< 1500 ms (< 50 KB)",
+      },
       "Direct 1MB GIF pass-through": { Value: `${okMs.toFixed(2)} ms`, Budget: "< 200 ms" },
       "Direct 15MB GIF stream abort": { Value: `${rejectMs.toFixed(2)} ms`, Budget: "< 200 ms" },
     });
 
+    expect(imgMs).toBeLessThan(1500);
+    expect(imgGifKb).toBeLessThan(50);
     expect(okMs).toBeLessThan(200);
     expect(rejectMs).toBeLessThan(200);
   });
 
-  test("15s 720p@30fps auto-trim -> 7s 160px palette GIF + 4x parallel multi-asset burst meet latency & RAM budgets", async () => {
+  test("20s 720p@30fps auto-trim -> 8s 160px palette GIF + 4x parallel multi-asset burst meet latency & RAM budgets", async () => {
     Bun.gc(true);
     const memBefore = process.memoryUsage();
 
@@ -192,12 +226,12 @@ describe("Performance Benchmarks", () => {
     });
     const extractMs = performance.now() - tExtract;
     expect(mediaList).toHaveLength(1);
-    expect(mediaList[0]?.duration).toBe(15.0);
+    expect(mediaList[0]?.duration).toBe(20.0);
 
     const tProbe = performance.now();
     const probedDuration = await getVideoDuration(mediaList[0]!.url);
     const probeMs = performance.now() - tProbe;
-    expect(probedDuration).toBeCloseTo(15, 0);
+    expect(probedDuration).toBeCloseTo(20, 0);
 
     const tConvert = performance.now();
     const gifPath = await convertToGif(mediaList[0]!.url);
@@ -233,10 +267,10 @@ describe("Performance Benchmarks", () => {
 
     console.table({
       "FxTwitter extract + duration (HTTP)": { Value: `${extractMs.toFixed(2)} ms`, Budget: "< 500 ms" },
-      "ffprobe fallback (15s 720p HTTP)": { Value: `${probeMs.toFixed(2)} ms`, Budget: "< 3000 ms" },
-      "Single 15s->7s auto-trim 160px GIF": { Value: `${convertMs.toFixed(2)} ms`, Budget: "< 8000 ms" },
-      "4x Parallel 15s->7s 720p burst": { Value: `${parallel4xMs.toFixed(2)} ms`, Budget: "< 15000 ms" },
-      "Output GIF size (trimmed 7s)": { Value: `${gifSizeKb.toFixed(1)} KB`, Budget: "< 10240 KB (Discord 10MB)" },
+      "ffprobe fallback (20s 720p HTTP)": { Value: `${probeMs.toFixed(2)} ms`, Budget: "< 3000 ms" },
+      "Single 20s->8s auto-trim 160px GIF": { Value: `${convertMs.toFixed(2)} ms`, Budget: "< 8000 ms" },
+      "4x Parallel 20s->8s 720p burst": { Value: `${parallel4xMs.toFixed(2)} ms`, Budget: "< 15000 ms" },
+      "Output GIF size (trimmed 8s)": { Value: `${gifSizeKb.toFixed(1)} KB`, Budget: "< 10240 KB (Discord 10MB)" },
       "Bun Peak RSS (after 4x parallel)": { Value: `${rssMb.toFixed(1)} MB`, Budget: "< 256 MB" },
       "Bun Heap Used": { Value: `${heapUsedMb.toFixed(2)} MB`, Budget: "< 64 MB" },
       "Post-GC Heap Delta": { Value: `${heapDeltaMb.toFixed(2)} MB`, Budget: "< 5 MB" },

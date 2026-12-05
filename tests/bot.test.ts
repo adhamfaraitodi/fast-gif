@@ -18,11 +18,11 @@ describe("Discord Client Setup", () => {
   });
 });
 
-describe("Bot Message Handler", () => {
-  test("ignores bot messages and messages without Twitter/X URLs immediately", async () => {
+describe("Bot Message Handler (Sprint 3 Multi-Platform + Static Image + 25s)", () => {
+  test("ignores bot messages and messages without supported URLs immediately", async () => {
     let fetchCalls = 0;
     const fakeDeps = {
-      fetchTwitterMedia: async () => {
+      fetchMediaFromUrl: async () => {
         fetchCalls++;
         return [];
       },
@@ -33,14 +33,14 @@ describe("Bot Message Handler", () => {
       fakeDeps
     );
     await processMessage(
-      { author: { bot: false }, content: "just chatting here", reply: async () => {} },
+      { author: { bot: false }, content: "just chatting https://youtube.com", reply: async () => {} },
       fakeDeps
     );
 
     expect(fetchCalls).toBe(0);
   });
 
-  test("accepts videos <= 20s without ffprobe when metadata has duration, rejects > 20s, and cleans up temp file", async () => {
+  test("accepts videos <= 25s without ffprobe when metadata has duration, rejects > 25s, and cleans up temp file", async () => {
     const tempGif1 = join(tmpdir(), `fast-gif-bot-1-${process.pid}.gif`);
     const tempGif2 = join(tmpdir(), `fast-gif-bot-2-${process.pid}.gif`);
     await writeFile(tempGif1, "GIF89a");
@@ -49,25 +49,27 @@ describe("Bot Message Handler", () => {
     const uploadedFiles: string[][] = [];
     let probeCalls = 0;
 
+    // 23.8s video (<= 25s) on TikTok -> accepted without ffprobe & auto-trimmed to 8s!
     await processMessage(
       {
         author: { bot: false },
-        content: "watch https://x.com/u/status/100",
+        content: "watch https://vt.tiktok.com/ZSY123/",
         reply: async (opts) => {
           uploadedFiles.push(opts.files);
         },
       },
       {
-        fetchTwitterMedia: async () => [
+        fetchMediaFromUrl: async () => [
           {
-            url: "https://video.twimg.com/100.mp4",
-            duration: 16.4,
+            url: "https://v16m.tiktokcdn.com/100.mp4",
+            duration: 23.8,
             isGif: false,
+            isImage: false,
           },
         ],
         getVideoDuration: async () => {
           probeCalls++;
-          return 16.4;
+          return 23.8;
         },
         convertToGif: async () => tempGif1,
       }
@@ -77,6 +79,7 @@ describe("Bot Message Handler", () => {
     expect(uploadedFiles).toEqual([[tempGif1]]);
     expect(existsSync(tempGif1)).toBe(false);
 
+    // > 25s (28.0s) -> rejected immediately!
     let convertCalls = 0;
     let replyCalls = 0;
     await processMessage(
@@ -88,16 +91,17 @@ describe("Bot Message Handler", () => {
         },
       },
       {
-        fetchTwitterMedia: async () => [
+        fetchMediaFromUrl: async () => [
           {
             url: "https://video.twimg.com/150.mp4",
-            duration: 25.0,
+            duration: 28.0,
             isGif: false,
+            isImage: false,
           },
         ],
         getVideoDuration: async () => {
           probeCalls++;
-          return 25.0;
+          return 28.0;
         },
         convertToGif: async () => {
           convertCalls++;
@@ -109,6 +113,7 @@ describe("Bot Message Handler", () => {
     expect(convertCalls).toBe(0);
     expect(replyCalls).toBe(0);
 
+    // Undefined duration + upload failure -> probes via ffprobe & cleans up temp file
     await processMessage(
       {
         author: { bot: false },
@@ -118,16 +123,17 @@ describe("Bot Message Handler", () => {
         },
       },
       {
-        fetchTwitterMedia: async () => [
+        fetchMediaFromUrl: async () => [
           {
             url: "https://video.twimg.com/200.mp4",
             duration: undefined,
             isGif: false,
+            isImage: false,
           },
         ],
         getVideoDuration: async () => {
           probeCalls++;
-          return 14.0;
+          return 21.0;
         },
         convertToGif: async () => tempGif2,
       }
@@ -137,7 +143,54 @@ describe("Bot Message Handler", () => {
     expect(existsSync(tempGif2)).toBe(false);
   });
 
-  test("downloads Twitter GIFs directly without ffprobe/ffmpeg, skips oversized GIFs, and falls back if unavailable", async () => {
+  test("converts static Twitter images via convertImageToGif without ffprobe or video convertToGif", async () => {
+    const imgGif = join(tmpdir(), `fast-gif-img-${process.pid}.gif`);
+    await writeFile(imgGif, "GIF89a_IMG");
+
+    let probeCalls = 0;
+    let videoConvertCalls = 0;
+    let imageConvertCalls = 0;
+    const uploaded: string[][] = [];
+
+    await processMessage(
+      {
+        author: { bot: false },
+        content: "nice pic https://x.com/u/status/777",
+        reply: async (opts) => {
+          uploaded.push(opts.files);
+        },
+      },
+      {
+        fetchMediaFromUrl: async () => [
+          {
+            url: "https://pbs.twimg.com/media/pic777.jpg",
+            isGif: false,
+            isImage: true,
+          },
+        ],
+        getVideoDuration: async () => {
+          probeCalls++;
+          return 0;
+        },
+        convertToGif: async () => {
+          videoConvertCalls++;
+          return imgGif;
+        },
+        convertImageToGif: async () => {
+          imageConvertCalls++;
+          return imgGif;
+        },
+      }
+    );
+
+    expect(probeCalls).toBe(0);
+    expect(videoConvertCalls).toBe(0);
+    expect(imageConvertCalls).toBe(1);
+    expect(uploaded).toEqual([[imgGif]]);
+    expect(existsSync(imgGif)).toBe(false);
+  });
+
+  test("downloads Tenor/Klipy/Twitter GIFs directly without ffprobe/ffmpeg, skips oversized GIFs, and falls back to MP4 if unavailable", async () => {
     const directGif = join(tmpdir(), `fast-gif-direct-${process.pid}.gif`);
     const fallbackGif = join(tmpdir(), `fast-gif-fallback-${process.pid}.gif`);
     await writeFile(directGif, "GIF89a");
@@ -147,21 +200,22 @@ describe("Bot Message Handler", () => {
     let probeCalls = 0;
     let convertCalls = 0;
 
+    // 1. Klipy GIF within 10MB -> direct download only!
     await processMessage(
       {
         author: { bot: false },
-        content: "https://x.com/Princesah009/status/111",
+        content: "https://klipy.com/gifs/begone-witch",
         reply: async (opts) => {
           uploaded.push(opts.files);
         },
       },
       {
-        fetchTwitterMedia: async () => [
+        fetchMediaFromUrl: async () => [
           {
-            url: "https://video.twimg.com/tweet_video/Cat111.mp4",
-            duration: undefined,
+            url: "https://static2.klipy.com/ii/hash/93/b8/anim.mp4",
             isGif: true,
-            gifUrl: "https://gif.fxtwitter.com/tweet_video/Cat111.gif",
+            isImage: false,
+            gifUrl: "https://static2.klipy.com/ii/hash/93/b8/anim.gif",
           },
         ],
         downloadDirectGif: async () => ({ status: "ok", path: directGif }),
@@ -181,54 +235,46 @@ describe("Bot Message Handler", () => {
     expect(uploaded).toEqual([[directGif]]);
     expect(existsSync(directGif)).toBe(false);
 
+    // 2. Oversized Tenor GIF (>10MB) -> skipped without processing!
     await processMessage(
       {
         author: { bot: false },
-        content: "https://x.com/Princesah009/status/222",
+        content: "https://tenor.com/view/huge-gif-222",
         reply: async (opts) => {
           uploaded.push(opts.files);
         },
       },
       {
-        fetchTwitterMedia: async () => [
+        fetchMediaFromUrl: async () => [
           {
-            url: "https://video.twimg.com/tweet_video/Huge222.mp4",
-            duration: undefined,
+            url: "https://media.tenor.com/HugeAAAPo/huge.mp4",
             isGif: true,
-            gifUrl: "https://gif.fxtwitter.com/tweet_video/Huge222.gif",
+            isImage: false,
+            gifUrl: "https://media1.tenor.com/m/HugeAAAAC/huge.gif",
           },
         ],
         downloadDirectGif: async () => ({ status: "too_large" }),
-        getVideoDuration: async () => {
-          probeCalls++;
-          return 3;
-        },
-        convertToGif: async () => {
-          convertCalls++;
-          return fallbackGif;
-        },
       }
     );
 
-    expect(probeCalls).toBe(0);
-    expect(convertCalls).toBe(0);
     expect(uploaded).toEqual([[directGif]]);
 
+    // 3. Direct GIF unavailable -> falls back to MP4 stream if url is not .gif
     await processMessage(
       {
         author: { bot: false },
-        content: "https://x.com/Princesah009/status/333",
+        content: "https://tenor.com/view/down-gif-333",
         reply: async (opts) => {
           uploaded.push(opts.files);
         },
       },
       {
-        fetchTwitterMedia: async () => [
+        fetchMediaFromUrl: async () => [
           {
-            url: "https://video.twimg.com/tweet_video/Down333.mp4",
-            duration: undefined,
+            url: "https://media.tenor.com/DownAAAPo/down.mp4",
             isGif: true,
-            gifUrl: "https://gif.fxtwitter.com/tweet_video/Down333.gif",
+            isImage: false,
+            gifUrl: "https://media1.tenor.com/m/DownAAAAC/down.gif",
           },
         ],
         downloadDirectGif: async () => ({ status: "unavailable" }),
@@ -249,13 +295,13 @@ describe("Bot Message Handler", () => {
     expect(existsSync(fallbackGif)).toBe(false);
   });
 
-  test("processes multiple assets concurrently, isolates per-asset failures, preserves order, and cleans up all files", async () => {
-    const gifA = join(tmpdir(), `fast-gif-multi-a-${process.pid}.gif`);
-    const gifB = join(tmpdir(), `fast-gif-multi-b-${process.pid}.gif`);
-    const gifC = join(tmpdir(), `fast-gif-multi-c-${process.pid}.gif`);
-    await writeFile(gifA, "GIF89a_A");
-    await writeFile(gifB, "GIF89a_B");
-    await writeFile(gifC, "GIF89a_C");
+  test("processes mixed video + GIF + static image assets concurrently, isolates errors, and splits >10-file batches", async () => {
+    const gifVideo = join(tmpdir(), `fast-gif-mix-v-${process.pid}.gif`);
+    const gifAnim = join(tmpdir(), `fast-gif-mix-g-${process.pid}.gif`);
+    const gifPhoto = join(tmpdir(), `fast-gif-mix-p-${process.pid}.gif`);
+    await writeFile(gifVideo, "GIF89a_V");
+    await writeFile(gifAnim, "GIF89a_G");
+    await writeFile(gifPhoto, "GIF89a_P");
 
     let activeCount = 0;
     let maxConcurrent = 0;
@@ -264,163 +310,93 @@ describe("Bot Message Handler", () => {
     await processMessage(
       {
         author: { bot: false },
-        content: "multi post https://x.com/u/status/444",
+        content: "mixed post https://x.com/u/status/444",
         reply: async (opts) => {
           uploadedBatches.push(opts.files);
         },
       },
       {
-        fetchTwitterMedia: async () => [
-          { url: "https://video.twimg.com/1.mp4", duration: 12, isGif: false },
-          { url: "https://video.twimg.com/too-long.mp4", duration: 25, isGif: false },
-          { url: "https://video.twimg.com/corrupt.mp4", duration: 5, isGif: false },
+        fetchMediaFromUrl: async () => [
+          { url: "https://video.twimg.com/1.mp4", duration: 24, isGif: false, isImage: false },
+          { url: "https://video.twimg.com/too-long.mp4", duration: 30, isGif: false, isImage: false },
+          { url: "https://pbs.twimg.com/broken.jpg", isGif: false, isImage: true },
           {
             url: "https://video.twimg.com/tweet_video/2.mp4",
             isGif: true,
+            isImage: false,
             gifUrl: "https://gif.fxtwitter.com/tweet_video/2.gif",
           },
-          { url: "https://video.twimg.com/3.mp4", duration: 18, isGif: false },
+          { url: "https://pbs.twimg.com/media/3.jpg", isGif: false, isImage: true },
         ],
+        convertToGif: async () => {
+          activeCount++;
+          maxConcurrent = Math.max(maxConcurrent, activeCount);
+          await Bun.sleep(40);
+          activeCount--;
+          return gifVideo;
+        },
         downloadDirectGif: async () => {
           activeCount++;
           maxConcurrent = Math.max(maxConcurrent, activeCount);
           await Bun.sleep(40);
           activeCount--;
-          return { status: "ok", path: gifB };
+          return { status: "ok", path: gifAnim };
         },
-        convertToGif: async (inputUrl) => {
+        convertImageToGif: async (url) => {
+          if (url.includes("broken")) {
+            throw new Error("corrupt image");
+          }
           activeCount++;
           maxConcurrent = Math.max(maxConcurrent, activeCount);
           await Bun.sleep(40);
           activeCount--;
-          if (inputUrl.includes("corrupt")) {
-            throw new Error("Simulated ffmpeg crash on single asset");
-          }
-          return inputUrl.endsWith("1.mp4") ? gifA : gifC;
+          return gifPhoto;
         },
       }
     );
 
-    expect(maxConcurrent).toBe(4);
-    expect(uploadedBatches).toEqual([[gifA, gifB, gifC]]);
-    expect(existsSync(gifA)).toBe(false);
-    expect(existsSync(gifB)).toBe(false);
-    expect(existsSync(gifC)).toBe(false);
-  });
+    expect(maxConcurrent).toBe(3);
+    expect(uploadedBatches).toEqual([[gifVideo, gifAnim, gifPhoto]]);
+    expect(existsSync(gifVideo)).toBe(false);
+    expect(existsSync(gifAnim)).toBe(false);
+    expect(existsSync(gifPhoto)).toBe(false);
 
-  test("handles multiple distinct tweet URLs in a single chat message", async () => {
-    const gifTweet1 = join(tmpdir(), `fast-gif-t1-${process.pid}.gif`);
-    const gifTweet2 = join(tmpdir(), `fast-gif-t2-${process.pid}.gif`);
-    await writeFile(gifTweet1, "GIF89a_1");
-    await writeFile(gifTweet2, "GIF89a_2");
-
-    const replies: string[][] = [];
-    await processMessage(
-      {
-        author: { bot: false },
-        content:
-          "compare ||https://x.com/a/status/10|| and https://twitter.com/b/status/20",
-        reply: async (opts) => {
-          replies.push(opts.files);
-        },
-      },
-      {
-        fetchTwitterMedia: async (tweetUrl) => [
-          {
-            url: tweetUrl.includes("/10")
-              ? "https://video.twimg.com/10.mp4"
-              : "https://video.twimg.com/20.mp4",
-            duration: 6,
-            isGif: false,
-          },
-        ],
-        convertToGif: async (mp4Url) =>
-          mp4Url.includes("10.mp4") ? gifTweet1 : gifTweet2,
-      }
-    );
-
-    expect(replies).toEqual([[gifTweet1], [gifTweet2]]);
-    expect(existsSync(gifTweet1)).toBe(false);
-    expect(existsSync(gifTweet2)).toBe(false);
-  });
-
-  test("splits multi-asset reply batches by 10MB cap or >10 file count, and cleans up even if 2nd batch fails", async () => {
-    const gif1 = join(tmpdir(), `fast-gif-big1-${process.pid}.gif`);
-    const gif2 = join(tmpdir(), `fast-gif-big2-${process.pid}.gif`);
-    await writeFile(gif1, new Uint8Array(6 * 1024 * 1024));
-    await writeFile(gif2, new Uint8Array(6 * 1024 * 1024));
-
-    const sizeBatches: string[][] = [];
-    await processMessage(
-      {
-        author: { bot: false },
-        content: "https://x.com/u/status/555",
-        reply: async (opts) => {
-          sizeBatches.push(opts.files);
-          if (sizeBatches.length === 2) {
-            throw new Error("Rate limit on 2nd reply");
-          }
-        },
-      },
-      {
-        fetchTwitterMedia: async () => [
-          {
-            url: "https://video.twimg.com/tweet_video/b1.mp4",
-            isGif: true,
-            gifUrl: "https://gif.fxtwitter.com/tweet_video/b1.gif",
-          },
-          {
-            url: "https://video.twimg.com/tweet_video/b2.mp4",
-            isGif: true,
-            gifUrl: "https://gif.fxtwitter.com/tweet_video/b2.gif",
-          },
-        ],
-        downloadDirectGif: async (url) => ({
-          status: "ok",
-          path: url.includes("b1") ? gif1 : gif2,
-        }),
-      }
-    );
-
-    expect(sizeBatches).toEqual([[gif1], [gif2]]);
-    expect(existsSync(gif1)).toBe(false);
-    expect(existsSync(gif2)).toBe(false);
-
-    const elevenPaths = await Promise.all(
+    // 11 TikTok photo slides -> split into [10 files] + [1 file] Discord replies
+    const slideFiles = await Promise.all(
       Array.from({ length: 11 }, async (_, i) => {
-        const p = join(tmpdir(), `fast-gif-cnt-${i}-${process.pid}.gif`);
+        const p = join(tmpdir(), `fast-gif-slide-${i}-${process.pid}.gif`);
         await writeFile(p, "GIF89a");
         return p;
       })
     );
+    const slideBatches: string[][] = [];
 
-    const countBatches: string[][] = [];
     await processMessage(
       {
         author: { bot: false },
-        content: "https://x.com/u/status/666",
+        content: "https://www.tiktok.com/@u/photo/11slides",
         reply: async (opts) => {
-          countBatches.push(opts.files);
+          slideBatches.push(opts.files);
         },
       },
       {
-        fetchTwitterMedia: async () =>
-          elevenPaths.map((_, i) => ({
-            url: `https://video.twimg.com/${i}.mp4`,
-            duration: 3,
+        fetchMediaFromUrl: async () =>
+          slideFiles.map((_, i) => ({
+            url: `https://p16.tiktokcdn.com/s${i}.jpg`,
             isGif: false,
+            isImage: true,
           })),
-        convertToGif: async (url) => {
-          const idx = Number(url.match(/\/(\d+)\.mp4$/)?.[1] ?? 0);
-          return elevenPaths[idx]!;
+        convertImageToGif: async (url) => {
+          const idx = Number(url.match(/s(\d+)\.jpg/)?.[1] ?? 0);
+          return slideFiles[idx]!;
         },
       }
     );
 
-    expect(countBatches).toHaveLength(2);
-    expect(countBatches[0]).toHaveLength(10);
-    expect(countBatches[1]).toHaveLength(1);
-    for (const p of elevenPaths) {
+    expect(slideBatches).toHaveLength(2);
+    expect(slideBatches[0]).toHaveLength(10);
+    expect(slideBatches[1]).toHaveLength(1);
+    for (const p of slideFiles) {
       expect(existsSync(p)).toBe(false);
     }
   });

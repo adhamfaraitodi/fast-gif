@@ -4,21 +4,33 @@ import { join } from "node:path";
 
 const TWITTER_URL_REGEX =
   /https?:\/\/(?:www\.|mobile\.)?(?:x|twitter)\.com\/[^\s<>)"'|]+/gi;
+const SUPPORTED_URL_REGEX =
+  /https?:\/\/(?:(?:www\.|mobile\.)?(?:x|twitter)\.com|(?:(?:www|vm|vt|m)\.)?tiktok\.com|(?:(?:www|media\d*|c)\.)?tenor\.com|(?:(?:www|static\d*)\.)?klipy\.(?:com|co))\/[^\s<>)"'|]+/gi;
 const STATUS_ID_REGEX = /\/status(?:es)?\/(\d+)/i;
 const TWEET_VIDEO_ID_REGEX = /\/tweet_video\/([^/?#]+)\.mp4/i;
 
-const MAX_INPUT_DURATION_SECONDS = 20;
-const MAX_GIF_DURATION_SECONDS = 7;
+const MAX_INPUT_DURATION_SECONDS = 25;
+const MAX_GIF_DURATION_SECONDS = 8;
 const MAX_GIF_WIDTH = 160;
 export const MAX_GIF_BYTES = 10 * 1024 * 1024; // 10 MB Discord attachment limit
 const USER_AGENT =
   "fast-gif-discord-bot/1.0 (+https://github.com/adhamfaraitodi/fast-gif)";
+const DISCORD_BOT_UA =
+  "Mozilla/5.0 (compatible; Discordbot/2.0; +https://discordapp.com)";
 
-export function extractTwitterUrls(text: string): string[] {
-  const matches = text.match(TWITTER_URL_REGEX);
+function extractUrlsByRegex(text: string, regex: RegExp): string[] {
+  const matches = text.match(regex);
   if (!matches) return [];
   const cleaned = matches.map((url) => url.replace(/[.,!?;:)\]]+$/, ""));
   return [...new Set(cleaned)];
+}
+
+export function extractTwitterUrls(text: string): string[] {
+  return extractUrlsByRegex(text, TWITTER_URL_REGEX);
+}
+
+export function extractSupportedUrls(text: string): string[] {
+  return extractUrlsByRegex(text, SUPPORTED_URL_REGEX);
 }
 
 export function isValidDuration(durationSeconds: number): boolean {
@@ -33,6 +45,7 @@ export interface TwitterMedia {
   url: string;
   duration?: number;
   isGif: boolean;
+  isImage: boolean;
   gifUrl?: string;
 }
 
@@ -47,15 +60,16 @@ export type DirectGifResult =
   | { status: "too_large" }
   | { status: "unavailable" };
 
-interface FxVideoItem {
+interface FxMediaItem {
   type?: string;
   url?: string;
   duration?: number;
 }
 
 interface FxMedia {
-  videos?: FxVideoItem[];
-  all?: FxVideoItem[];
+  videos?: FxMediaItem[];
+  photos?: FxMediaItem[];
+  all?: FxMediaItem[];
 }
 
 interface FxResponse {
@@ -81,6 +95,15 @@ interface VxResponse {
   };
 }
 
+interface TikWmResponse {
+  code?: number;
+  data?: {
+    play?: string;
+    duration?: number;
+    images?: string[];
+  };
+}
+
 function isHttpUrl(value: unknown): value is string {
   return (
     typeof value === "string" &&
@@ -88,8 +111,17 @@ function isHttpUrl(value: unknown): value is string {
   );
 }
 
-function isVideoOrGifType(type: string | undefined): boolean {
-  return type === "video" || type === "gif" || type === "animated_gif";
+function isImageType(type: string | undefined): boolean {
+  return type === "photo" || type === "image";
+}
+
+function isSupportedTwitterType(type: string | undefined): boolean {
+  return (
+    type === "video" ||
+    type === "gif" ||
+    type === "animated_gif" ||
+    isImageType(type)
+  );
 }
 
 function isGifAsset(type: string | undefined, url: string): boolean {
@@ -97,12 +129,12 @@ function isGifAsset(type: string | undefined, url: string): boolean {
     type === "gif" ||
     type === "animated_gif" ||
     /\/tweet_video\//i.test(url) ||
-    /\.gif(?:$|\?)/i.test(url)
+    /\.gif(?:$|[?#])/i.test(url)
   );
 }
 
 function resolveDirectGifUrl(url: string, gifBase: string): string | undefined {
-  if (/\.gif(?:$|\?)/i.test(url)) return url;
+  if (/\.gif(?:$|[?#])/i.test(url)) return url;
   const tweetVideoId = url.match(TWEET_VIDEO_ID_REGEX)?.[1];
   return tweetVideoId ? `${gifBase}/tweet_video/${tweetVideoId}.gif` : undefined;
 }
@@ -112,24 +144,30 @@ function pickFxMediaList(
   gifBase: string
 ): TwitterMedia[] {
   if (!media) return [];
-  // Prefer media.all first so mixed video+GIF posts preserve original post order
-  const candidates = [...(media.all ?? []), ...(media.videos ?? [])];
+  // Prefer media.all first so mixed video+photo+GIF posts preserve original order
+  const candidates = [
+    ...(media.all ?? []),
+    ...(media.videos ?? []),
+    ...(media.photos ?? []),
+  ];
   const seen = new Set<string>();
   const results: TwitterMedia[] = [];
 
   for (const entry of candidates) {
-    if (!isVideoOrGifType(entry.type) || !isHttpUrl(entry.url)) continue;
+    if (!isSupportedTwitterType(entry.type) || !isHttpUrl(entry.url)) continue;
     if (seen.has(entry.url)) continue;
     seen.add(entry.url);
 
-    const isGif = isGifAsset(entry.type, entry.url);
+    const isImage = isImageType(entry.type);
+    const isGif = !isImage && isGifAsset(entry.type, entry.url);
     results.push({
       url: entry.url,
       duration:
-        typeof entry.duration === "number" && entry.duration > 0
+        !isImage && typeof entry.duration === "number" && entry.duration > 0
           ? entry.duration
           : undefined,
       isGif,
+      isImage,
       gifUrl: isGif ? resolveDirectGifUrl(entry.url, gifBase) : undefined,
     });
   }
@@ -146,18 +184,22 @@ function pickVxMediaList(
   const results: TwitterMedia[] = [];
 
   for (const entry of items) {
-    if (!isVideoOrGifType(entry.type) || !isHttpUrl(entry.url)) continue;
+    if (!isSupportedTwitterType(entry.type) || !isHttpUrl(entry.url)) continue;
     if (seen.has(entry.url)) continue;
     seen.add(entry.url);
 
-    const isGif = isGifAsset(entry.type, entry.url);
+    const isImage = isImageType(entry.type);
+    const isGif = !isImage && isGifAsset(entry.type, entry.url);
     results.push({
       url: entry.url,
       duration:
-        typeof entry.duration_millis === "number" && entry.duration_millis > 0
+        !isImage &&
+        typeof entry.duration_millis === "number" &&
+        entry.duration_millis > 0
           ? entry.duration_millis / 1000
           : undefined,
       isGif,
+      isImage,
       gifUrl: isGif ? resolveDirectGifUrl(entry.url, gifBase) : undefined,
     });
   }
@@ -193,7 +235,7 @@ export async function fetchTwitterMedia(
     "User-Agent": USER_AGENT,
   };
 
-  // Primary: FxTwitter API (returns direct MP4 URLs + durations in seconds)
+  // Primary: FxTwitter API
   try {
     const fxRes = await fetch(`${fxBase}/i/status/${statusId}`, {
       headers,
@@ -215,7 +257,7 @@ export async function fetchTwitterMedia(
     // Fall through to VxTwitter backup
   }
 
-  // Fallback: VxTwitter API (returns direct MP4 URLs + duration_millis)
+  // Fallback: VxTwitter API
   try {
     const vxRes = await fetch(`${vxBase}/i/status/${statusId}`, {
       headers,
@@ -235,6 +277,153 @@ export async function fetchTwitterMedia(
   return [];
 }
 
+export async function fetchTikTokMedia(
+  tiktokUrl: string,
+  apiBaseUrl = process.env.TIKWM_API_URL ?? "https://www.tikwm.com/api/"
+): Promise<TwitterMedia[]> {
+  try {
+    const sep = apiBaseUrl.includes("?") ? "&" : "?";
+    const res = await fetch(
+      `${apiBaseUrl}${sep}url=${encodeURIComponent(tiktokUrl)}`,
+      {
+        headers: { Accept: "application/json", "User-Agent": USER_AGENT },
+        signal: AbortSignal.timeout(10_000),
+      }
+    );
+    if (!res.ok) return [];
+
+    const payload = (await res.json()) as TikWmResponse;
+    if (payload.code !== 0 || !payload.data) return [];
+
+    if (Array.isArray(payload.data.images) && payload.data.images.length > 0) {
+      return payload.data.images.filter(isHttpUrl).map((url) => ({
+        url,
+        isGif: false,
+        isImage: true,
+      }));
+    }
+
+    if (isHttpUrl(payload.data.play)) {
+      const duration =
+        typeof payload.data.duration === "number" && payload.data.duration > 0
+          ? payload.data.duration
+          : undefined;
+      return [
+        {
+          url: payload.data.play,
+          ...(duration !== undefined ? { duration } : {}),
+          isGif: false,
+          isImage: false,
+        },
+      ];
+    }
+  } catch {
+    return [];
+  }
+
+  return [];
+}
+
+export async function fetchTenorOrKlipyMedia(
+  pageUrl: string
+): Promise<TwitterMedia[]> {
+  if (/\.gif(?:$|[?#])/i.test(pageUrl)) {
+    return [
+      {
+        url: pageUrl,
+        isGif: true,
+        isImage: false,
+        gifUrl: pageUrl,
+      },
+    ];
+  }
+  if (/\.mp4(?:$|[?#])/i.test(pageUrl)) {
+    return [{ url: pageUrl, isGif: false, isImage: false }];
+  }
+
+  try {
+    const res = await fetch(pageUrl, {
+      headers: {
+        "User-Agent": DISCORD_BOT_UA,
+        Accept: "text/html,application/xhtml+xml",
+      },
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (!res.ok) return [];
+
+    const html = await res.text();
+    let gifUrl: string | undefined;
+    let mp4Url: string | undefined;
+
+    for (const tag of html.match(/<meta\b[^>]*>/gi) ?? []) {
+      const content = tag.match(/\bcontent=["']([^"']+)["']/i)?.[1];
+      if (!isHttpUrl(content)) continue;
+      const prop = tag
+        .match(/\b(?:property|itemprop|name)=["']([^"']+)["']/i)?.[1]
+        ?.toLowerCase();
+
+      if (
+        !gifUrl &&
+        /\.gif(?:$|[?#])/i.test(content) &&
+        (prop === "og:image" ||
+          prop === "og:image:url" ||
+          prop === "og:image:secure_url" ||
+          prop === "contenturl" ||
+          prop === "twitter:image")
+      ) {
+        gifUrl = content;
+      } else if (
+        !mp4Url &&
+        /\.mp4(?:$|[?#])/i.test(content) &&
+        (prop?.startsWith("og:video") ||
+          prop === "contenturl" ||
+          prop === "twitter:player:stream")
+      ) {
+        mp4Url = content;
+      }
+    }
+
+    if (!gifUrl) {
+      gifUrl = html.match(
+        /https?:\/\/(?:media\d*\.tenor\.com|c\.tenor\.com|static\d*\.klipy\.(?:com|co))\/[^"'\s<>]+\.gif(?:\?[^"'\s<>]*)?/i
+      )?.[0];
+    }
+
+    if (!gifUrl && !mp4Url) return [];
+
+    return [
+      {
+        url: mp4Url ?? gifUrl!,
+        isGif: Boolean(gifUrl),
+        isImage: false,
+        ...(gifUrl ? { gifUrl } : {}),
+      },
+    ];
+  } catch {
+    return [];
+  }
+}
+
+export async function fetchMediaFromUrl(
+  rawUrl: string
+): Promise<TwitterMedia[]> {
+  try {
+    const host = new URL(rawUrl).hostname.toLowerCase();
+    if (/(?:^|\.)(?:x|twitter)\.com$/.test(host)) {
+      return fetchTwitterMedia(rawUrl);
+    }
+    if (/(?:^|\.)tiktok\.com$/.test(host)) {
+      return fetchTikTokMedia(rawUrl);
+    }
+    if (/(?:^|\.)(?:tenor\.com|klipy\.(?:com|co))$/.test(host)) {
+      return fetchTenorOrKlipyMedia(rawUrl);
+    }
+  } catch {
+    return [];
+  }
+  return [];
+}
+
 export async function downloadDirectGif(
   gifUrl: string,
   maxBytes = MAX_GIF_BYTES,
@@ -242,7 +431,7 @@ export async function downloadDirectGif(
 ): Promise<DirectGifResult> {
   try {
     const res = await fetch(gifUrl, {
-      headers: { "User-Agent": USER_AGENT },
+      headers: { "User-Agent": DISCORD_BOT_UA },
       signal: AbortSignal.timeout(15_000),
     });
     if (!res.ok || !res.body) return { status: "unavailable" };
@@ -336,7 +525,7 @@ export async function convertToGif(
     `[s0]palettegen=stats_mode=diff[p];` +
     `[s1][p]paletteuse=dither=bayer:bayer_scale=5`;
 
-  // -t placed before -i trims input stream read to the first 7 seconds
+  // -t placed before -i trims input stream read to the first 8 seconds
   const proc = Bun.spawn(
     [
       "ffmpeg",
@@ -364,6 +553,47 @@ export async function convertToGif(
   if (exitCode !== 0) {
     await cleanupFile(outputPath);
     throw new Error(`ffmpeg failed (${exitCode}): ${stderr.trim()}`);
+  }
+
+  return outputPath;
+}
+
+export async function convertImageToGif(
+  inputUrlOrPath: string,
+  outputPath = join(tmpdir(), `fast-gif-${crypto.randomUUID()}.gif`)
+): Promise<string> {
+  const complexFilter =
+    `scale=min(${MAX_GIF_WIDTH}\\,iw):-1:flags=lanczos,split[s0][s1];` +
+    `[s0]palettegen[p];` +
+    `[s1][p]paletteuse=dither=bayer:bayer_scale=5`;
+
+  const proc = Bun.spawn(
+    [
+      "ffmpeg",
+      "-y",
+      "-v",
+      "error",
+      "-i",
+      inputUrlOrPath,
+      "-filter_complex",
+      complexFilter,
+      "-frames:v",
+      "1",
+      outputPath,
+    ],
+    { stdout: "ignore", stderr: "pipe" }
+  );
+
+  const [stderr, exitCode] = await Promise.all([
+    new Response(proc.stderr).text(),
+    proc.exited,
+  ]);
+
+  if (exitCode !== 0) {
+    await cleanupFile(outputPath);
+    throw new Error(
+      `ffmpeg image convert failed (${exitCode}): ${stderr.trim()}`
+    );
   }
 
   return outputPath;

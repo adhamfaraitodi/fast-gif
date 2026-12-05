@@ -1,9 +1,11 @@
 # fast-gif
 
-Discord bot (Bun + `discord.js` + FxTwitter/VxTwitter API + FFmpeg) that passively detects Twitter/X links:
-- **Twitter GIFs**: Downloads `.gif` assets directly via `gif.fxtwitter.com` with file-size validation only (`<= 10 MB`, zero FFmpeg processing), falling back to FFmpeg if upstream is unavailable.
-- **Twitter Videos (`<= 20s` input, auto-trimmed to first `7s`)**: Accepts videos up to `20` seconds, auto-trims to the first `7` seconds, and converts to a crisp max `160px`, `10 FPS` 2-pass custom-palette `.gif`.
-- **Multi-Asset Posts**: Extracts all video/GIF attachments in a post, processes them in parallel, batches replies under Discord's `10 MB` cap, and cleans up all temporary files.
+Discord bot (Bun + `discord.js` + FFmpeg) that passively detects **Twitter/X**, **TikTok**, **Tenor**, and **Klipy** links and replies with Favorite-able `.gif` attachments:
+
+- **Direct GIF Pass-Through (`<= 10 MB`)**: Downloads `.gif` assets from Twitter/X (`gif.fxtwitter.com`), Tenor (`tenor.com` / `media*.tenor.com`), and Klipy (`klipy.com` / `static*.klipy.com`) directly with size & `GIF8` magic-header validation only (zero FFmpeg processing), falling back to MP4 conversion if needed.
+- **Videos (`<= 25s` input, auto-trimmed to first `8s`)**: Accepts Twitter/X & TikTok videos up to `25` seconds, auto-trims to the first `8` seconds, and encodes to a crisp max `160px`, `10 FPS` 2-pass custom-palette `.gif`.
+- **Static Images -> 1-Frame GIF**: Converts static Twitter/X photos and TikTok photo-carousel slides into compact (`~8 KB`) max `160px` 1-frame `.gif` files so Discord renders the ⭐ **Add to Favorites** button (free sticker behavior).
+- **Parallel Multi-Asset Processing**: Extracts all attachments in a post, processes them concurrently, splits replies into `<= 10 MB` / `<= 10-file` batches, and cleans up all temporary files.
 
 ## Local Setup
 
@@ -14,6 +16,7 @@ Discord bot (Bun + `discord.js` + FxTwitter/VxTwitter API + FFmpeg) that passive
 ```bash
 bun install
 bun test
+bun run test:perf
 bun start
 ```
 
