@@ -46,19 +46,26 @@ describe("Bot Message Handler (Twitter/X & TikTok + @bot User Uploads)", () => {
       { author: { bot: true }, content: "https://x.com/u/status/1", reply: async () => {} },
       fakeDeps
     );
-    // Unmentioned user uploads (even with reply reference) MUST be ignored!
     await processMessage(
       {
         author: { bot: false },
         content: "lihat screenshot error ini guys",
         client: { user: { id: "777" } },
         attachments: [
-          { url: "https://cdn.discordapp.com/attachments/1/shot.png", contentType: "image/png" },
+          {
+            url: "https://cdn.discordapp.com/attachments/1/shot.png",
+            contentType: "image/png",
+            size: 500 * 1024,
+          },
         ],
         reference: { messageId: "123" },
         fetchReference: async () => ({
           attachments: [
-            { url: "https://cdn.discordapp.com/attachments/1/ref.png", contentType: "image/png" },
+            {
+              url: "https://cdn.discordapp.com/attachments/1/ref.png",
+              contentType: "image/png",
+              size: 500 * 1024,
+            },
           ],
         }),
         reply: async () => {},
@@ -79,7 +86,7 @@ describe("Bot Message Handler (Twitter/X & TikTok + @bot User Uploads)", () => {
     expect(convertCalls).toBe(0);
   });
 
-  test("processes @bot user uploads with <= 20s video limit, rejects > 20s uploads, caps at 4 attachments, and supports reply + @bot", async () => {
+  test("processes @bot user uploads with <= 4 MB & <= 20s limits, caps at 4 attachments, and supports reply + @bot", async () => {
     const uploadFiles = await Promise.all(
       Array.from({ length: 4 }, async (_, i) => {
         const p = join(tmpdir(), `fast-gif-up-${i}-${process.pid}.gif`);
@@ -91,8 +98,13 @@ describe("Bot Message Handler (Twitter/X & TikTok + @bot User Uploads)", () => {
     const uploadedBatches: string[][] = [];
     const convertedUrls: string[] = [];
 
-    // 1. Direct upload of 6 attachments with <@777>:
-    // First 4 valid media attachments picked: [18s video (OK), 22s video (>20s REJECTED!), img1, img2] -> 5th & 6th ignored!
+    // 1. Direct upload with <@777>:
+    // - 5 MB photo (> 4 MB limit -> skipped immediately!)
+    // - 18s 3 MB video (OK)
+    // - 22s 2 MB video (> 20s upload limit -> rejected!)
+    // - img1 (4 MB exact -> OK)
+    // - img2 (1 MB -> OK)
+    // - ignored5 & ignored6 (skipped due to max 4 valid media cap!)
     await processMessage(
       {
         author: { bot: false },
@@ -100,31 +112,36 @@ describe("Bot Message Handler (Twitter/X & TikTok + @bot User Uploads)", () => {
         client: { user: { id: "777" } },
         attachments: [
           {
+            url: "https://cdn.discordapp.com/attachments/1/over5mb.png",
+            contentType: "image/png",
+            size: 5 * 1024 * 1024,
+          },
+          {
             url: "https://cdn.discordapp.com/attachments/1/ok18s.mp4",
             contentType: "video/mp4",
+            size: 3 * 1024 * 1024,
             duration: 18.0,
           },
           {
-            // 22.0s would pass 25s URL limit, MUST fail 20s upload limit!
             url: "https://cdn.discordapp.com/attachments/1/long22s.mp4",
             contentType: "video/mp4",
+            size: 2 * 1024 * 1024,
             duration: 22.0,
           },
           {
             url: "https://cdn.discordapp.com/attachments/1/img1.png",
             contentType: "image/png",
+            size: 4 * 1024 * 1024,
           },
           {
             url: "https://cdn.discordapp.com/attachments/1/img2.webp",
             contentType: "image/webp",
+            size: 1024 * 1024,
           },
           {
             url: "https://cdn.discordapp.com/attachments/1/ignored5.jpg",
             contentType: "image/jpeg",
-          },
-          {
-            url: "https://cdn.discordapp.com/attachments/1/ignored6.jpg",
-            contentType: "image/jpeg",
+            size: 100 * 1024,
           },
         ],
         reply: async (opts) => {
@@ -155,6 +172,7 @@ describe("Bot Message Handler (Twitter/X & TikTok + @bot User Uploads)", () => {
 
     // 2. Reply to another user's attachment message while tagging <@!777>
     const refBatches: string[][] = [];
+    let seenMaxGifBytes = 0;
     await processMessage(
       {
         author: { bot: false },
@@ -167,10 +185,12 @@ describe("Bot Message Handler (Twitter/X & TikTok + @bot User Uploads)", () => {
             {
               url: "https://cdn.discordapp.com/attachments/1/replied.jpg",
               contentType: "image/jpeg",
+              size: 512 * 1024,
             },
             {
               url: "https://cdn.discordapp.com/attachments/1/broken.gif",
               contentType: "image/gif",
+              size: 1024 * 1024,
             },
           ],
         }),
@@ -179,11 +199,15 @@ describe("Bot Message Handler (Twitter/X & TikTok + @bot User Uploads)", () => {
         },
       },
       {
-        downloadDirectGif: async () => ({ status: "unavailable" }),
+        downloadDirectGif: async (_url, maxBytes) => {
+          seenMaxGifBytes = maxBytes ?? 0;
+          return { status: "unavailable" };
+        },
         convertImageToGif: async () => uploadFiles[3]!,
       }
     );
 
+    expect(seenMaxGifBytes).toBe(4 * 1024 * 1024);
     expect(refBatches).toEqual([[uploadFiles[3]!]]);
     expect(existsSync(uploadFiles[3]!)).toBe(false);
 

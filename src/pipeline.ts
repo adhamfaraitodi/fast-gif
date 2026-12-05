@@ -12,6 +12,7 @@ const TWEET_VIDEO_ID_REGEX = /\/tweet_video\/([^/?#]+)\.mp4/i;
 export const MAX_INPUT_DURATION_SECONDS = 25;
 export const MAX_UPLOAD_DURATION_SECONDS = 20;
 export const MAX_UPLOAD_ATTACHMENTS = 4;
+export const MAX_UPLOAD_BYTES = 4 * 1024 * 1024; // 4 MB per user-uploaded asset
 const MAX_GIF_DURATION_SECONDS = 8;
 const MAX_GIF_WIDTH = 160;
 export const MAX_GIF_BYTES = 10 * 1024 * 1024; // 10 MB Discord attachment limit
@@ -132,13 +133,20 @@ const RASTER_IMAGE_MIMES = new Set([
 
 export function extractUploadedMedia(
   attachments: Iterable<UploadedAttachment>,
-  maxItems = MAX_UPLOAD_ATTACHMENTS
+  maxItems = MAX_UPLOAD_ATTACHMENTS,
+  maxBytes = MAX_UPLOAD_BYTES
 ): TwitterMedia[] {
   const results: TwitterMedia[] = [];
 
   for (const att of attachments) {
     if (results.length >= maxItems) break;
     if (!isHttpUrl(att.url)) continue;
+    if (
+      typeof att.size === "number" &&
+      (!Number.isFinite(att.size) || att.size <= 0 || att.size > maxBytes)
+    ) {
+      continue;
+    }
 
     const mime = att.contentType?.toLowerCase().split(";")[0]?.trim() ?? "";
     const noSpecificMime = mime === "" || mime === "application/octet-stream";

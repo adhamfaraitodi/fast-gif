@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   MAX_UPLOAD_ATTACHMENTS,
+  MAX_UPLOAD_BYTES,
   MAX_UPLOAD_DURATION_SECONDS,
   cleanupFile,
   convertImageToGif,
@@ -95,26 +96,44 @@ describe("Duration Validation (<= 25s link input, <= 20s user upload)", () => {
   });
 });
 
-describe("User Uploaded Attachment Extraction (Max 4 Media Items)", () => {
-  test("classifies images, GIFs, and videos (MIME + extension fallback), ignores non-media, and caps at 4", () => {
+describe("User Uploaded Attachment Extraction (Max 4 Media Items, <= 4 MB Each)", () => {
+  test("classifies images, GIFs, and videos, enforces <= 4 MB per asset, ignores non-media, and caps at 4", () => {
     expect(MAX_UPLOAD_ATTACHMENTS).toBe(4);
+    expect(MAX_UPLOAD_BYTES).toBe(4 * 1024 * 1024);
 
     const parsed = extractUploadedMedia([
-      { url: "https://cdn.discordapp.com/attachments/1/doc.pdf", contentType: "application/pdf" },
-      { url: "https://cdn.discordapp.com/attachments/1/song.mp3", contentType: "audio/mpeg" },
-      { url: "https://cdn.discordapp.com/attachments/1/icon.svg", contentType: "image/svg+xml" },
-      { url: "file:///etc/passwd", contentType: "image/png" },
+      { url: "https://cdn.discordapp.com/attachments/1/doc.pdf", contentType: "application/pdf", size: 1024 },
+      { url: "https://cdn.discordapp.com/attachments/1/song.mp3", contentType: "audio/mpeg", size: 1024 },
+      { url: "https://cdn.discordapp.com/attachments/1/icon.svg", contentType: "image/svg+xml", size: 1024 },
+      { url: "file:///etc/passwd", contentType: "image/png", size: 1024 },
       {
+        // Empty 0-byte upload -> rejected
+        url: "https://cdn.discordapp.com/attachments/1/empty.png",
+        contentType: "image/png",
+        size: 0,
+      },
+      {
+        // 4 MB + 1 byte -> rejected (> 4 MB limit!)
+        url: "https://cdn.discordapp.com/attachments/1/over4mb.mp4",
+        contentType: "video/mp4",
+        size: 4 * 1024 * 1024 + 1,
+        duration: 5,
+      },
+      {
+        // Exact 4 MB boundary -> accepted!
         url: "https://cdn.discordapp.com/attachments/1/pic.png?ex=1",
         contentType: "image/png",
+        size: 4 * 1024 * 1024,
       },
       {
         url: "https://cdn.discordapp.com/attachments/1/anim.gif",
         contentType: "image/gif",
+        size: 2 * 1024 * 1024,
       },
       {
         url: "https://cdn.discordapp.com/attachments/1/clip.mov",
         contentType: "video/quicktime; charset=binary",
+        size: 3 * 1024 * 1024,
         duration: 14.5,
       },
       {
@@ -122,17 +141,13 @@ describe("User Uploaded Attachment Extraction (Max 4 Media Items)", () => {
         url: "https://cdn.discordapp.com/attachments/1/unknown_blob",
         contentType: "application/octet-stream",
         name: "photo4.webp",
+        size: 512 * 1024,
       },
       {
         // 5th valid media item -> must be ignored due to max 4 cap!
         url: "https://cdn.discordapp.com/attachments/1/extra5.jpg",
         contentType: "image/jpeg",
-      },
-      {
-        // 6th valid media item -> must also be ignored!
-        url: "https://cdn.discordapp.com/attachments/1/extra6.mp4",
-        contentType: "video/mp4",
-        duration: 5,
+        size: 100 * 1024,
       },
     ]);
 
