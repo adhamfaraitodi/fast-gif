@@ -19,6 +19,7 @@ import {
   fetchTwitterMedia,
   getVideoDuration,
   isValidDuration,
+  resizeGif,
 } from "../src/pipeline";
 
 describe("URL Regex Extraction (Twitter/X & TikTok only)", () => {
@@ -97,7 +98,7 @@ describe("Duration Validation (<= 25s link input, <= 20s user upload)", () => {
 });
 
 describe("User Uploaded Attachment Extraction (Max 4 Media Items, <= 4 MB Each)", () => {
-  test("classifies images, GIFs, and videos, enforces <= 4 MB per asset, ignores non-media, and caps at 4", () => {
+  test("classifies images, GIFs (marked for 160px resize), and videos, enforces <= 4 MB per asset, ignores non-media, and caps at 4", () => {
     expect(MAX_UPLOAD_ATTACHMENTS).toBe(4);
     expect(MAX_UPLOAD_BYTES).toBe(4 * 1024 * 1024);
 
@@ -107,25 +108,23 @@ describe("User Uploaded Attachment Extraction (Max 4 Media Items, <= 4 MB Each)"
       { url: "https://cdn.discordapp.com/attachments/1/icon.svg", contentType: "image/svg+xml", size: 1024 },
       { url: "file:///etc/passwd", contentType: "image/png", size: 1024 },
       {
-        // Empty 0-byte upload -> rejected
         url: "https://cdn.discordapp.com/attachments/1/empty.png",
         contentType: "image/png",
         size: 0,
       },
       {
-        // 4 MB + 1 byte -> rejected (> 4 MB limit!)
         url: "https://cdn.discordapp.com/attachments/1/over4mb.mp4",
         contentType: "video/mp4",
         size: 4 * 1024 * 1024 + 1,
         duration: 5,
       },
       {
-        // Exact 4 MB boundary -> accepted!
         url: "https://cdn.discordapp.com/attachments/1/pic.png?ex=1",
         contentType: "image/png",
         size: 4 * 1024 * 1024,
       },
       {
+        // Uploaded GIF -> no gifUrl pass-through so bot downscales to 160px!
         url: "https://cdn.discordapp.com/attachments/1/anim.gif",
         contentType: "image/gif",
         size: 2 * 1024 * 1024,
@@ -137,14 +136,12 @@ describe("User Uploaded Attachment Extraction (Max 4 Media Items, <= 4 MB Each)"
         duration: 14.5,
       },
       {
-        // Mobile upload missing MIME -> falls back to filename extension
         url: "https://cdn.discordapp.com/attachments/1/unknown_blob",
         contentType: "application/octet-stream",
         name: "photo4.webp",
         size: 512 * 1024,
       },
       {
-        // 5th valid media item -> must be ignored due to max 4 cap!
         url: "https://cdn.discordapp.com/attachments/1/extra5.jpg",
         contentType: "image/jpeg",
         size: 100 * 1024,
@@ -161,7 +158,6 @@ describe("User Uploaded Attachment Extraction (Max 4 Media Items, <= 4 MB Each)"
         url: "https://cdn.discordapp.com/attachments/1/anim.gif",
         isGif: true,
         isImage: false,
-        gifUrl: "https://cdn.discordapp.com/attachments/1/anim.gif",
       },
       {
         url: "https://cdn.discordapp.com/attachments/1/clip.mov",
@@ -423,8 +419,9 @@ describe("FxTwitter + VxTwitter Multi-Asset Extractor (Video, GIF & Static Image
   });
 });
 
-describe("TikTok Extractor & Unified Router", () => {
-  test("extracts TikTok video & photo-carousel slides via TikWM and ignores Tenor/Klipy in router", async () => {
+describe("TikTok Extractor (20s Timeout + 1x Rate-Limit Retry) & Unified Router", () => {
+  test("extracts TikTok video & slides, retries once on TikWM rate limit, and ignores Tenor/Klipy", async () => {
+    let rateLimitedCalls = 0;
     const tikServer = Bun.serve({
       port: 0,
       fetch(req) {
@@ -435,6 +432,22 @@ describe("TikTok Extractor & Unified Router", () => {
             data: {
               play: "https://v16m.tiktokcdn.com/video1.mp4",
               duration: 21,
+            },
+          });
+        }
+        if (target.includes("ratelimit")) {
+          rateLimitedCalls++;
+          if (rateLimitedCalls === 1) {
+            return Response.json({
+              code: -1,
+              msg: "Free Api Limit: 1 request / second.",
+            });
+          }
+          return Response.json({
+            code: 0,
+            data: {
+              play: "https://v16m.tiktokcdn.com/recovered.mp4",
+              duration: 6,
             },
           });
         }
@@ -450,7 +463,7 @@ describe("TikTok Extractor & Unified Router", () => {
             },
           });
         }
-        return Response.json({ code: -1, msg: "invalid" });
+        return Response.json({ code: -1, msg: "Url parsing is failed!" });
       },
     });
 
@@ -458,7 +471,7 @@ describe("TikTok Extractor & Unified Router", () => {
       const tikApi = `http://127.0.0.1:${tikServer.port}/api/`;
 
       expect(
-        await fetchTikTokMedia("https://vt.tiktok.com/vid1/", tikApi)
+        await fetchTikTokMedia("https://vt.tiktok.com/vid1/", tikApi, 5)
       ).toEqual([
         {
           url: "https://v16m.tiktokcdn.com/video1.mp4",
@@ -468,8 +481,21 @@ describe("TikTok Extractor & Unified Router", () => {
         },
       ]);
 
+      // Rate-limited on 1st attempt -> auto-retries once and succeeds!
       expect(
-        await fetchTikTokMedia("https://www.tiktok.com/@u/photo/slides", tikApi)
+        await fetchTikTokMedia("https://www.tiktok.com/@u/video/ratelimit", tikApi, 5)
+      ).toEqual([
+        {
+          url: "https://v16m.tiktokcdn.com/recovered.mp4",
+          duration: 6,
+          isGif: false,
+          isImage: false,
+        },
+      ]);
+      expect(rateLimitedCalls).toBe(2);
+
+      expect(
+        await fetchTikTokMedia("https://www.tiktok.com/@u/photo/slides", tikApi, 5)
       ).toEqual([
         {
           url: "https://p16.tiktokcdn.com/slide1.jpeg",
@@ -483,8 +509,9 @@ describe("TikTok Extractor & Unified Router", () => {
         },
       ]);
 
+      // Non-rate-limit error fails fast without retry
       expect(
-        await fetchTikTokMedia("https://vt.tiktok.com/fail/", tikApi)
+        await fetchTikTokMedia("https://vt.tiktok.com/fail/", tikApi, 5)
       ).toEqual([]);
 
       expect(
@@ -580,16 +607,18 @@ describe("Direct GIF Download & Size Check", () => {
   });
 });
 
-describe("FFmpeg Execution (8s Auto-Trim, Static 1-Frame GIF, Width & Errors)", () => {
+describe("FFmpeg Execution (8s Auto-Trim, Static 1-Frame GIF, 160px GIF Downscale & Errors)", () => {
   const sampleMp4 = join(tmpdir(), `fast-gif-fixture-${process.pid}.mp4`);
   const narrowMp4 = join(tmpdir(), `fast-gif-narrow-${process.pid}.mp4`);
   const long14sMp4 = join(tmpdir(), `fast-gif-14s-${process.pid}.mp4`);
   const staticJpg = join(tmpdir(), `fast-gif-static-${process.pid}.jpg`);
+  const largeGif = join(tmpdir(), `fast-gif-large-in-${process.pid}.gif`);
   const corruptMp4 = join(tmpdir(), `fast-gif-corrupt-${process.pid}.mp4`);
   const expectedGif = join(tmpdir(), `fast-gif-output-${process.pid}.gif`);
   const narrowGif = join(tmpdir(), `fast-gif-narrow-out-${process.pid}.gif`);
   const trimmedGif = join(tmpdir(), `fast-gif-trimmed-out-${process.pid}.gif`);
   const staticOutGif = join(tmpdir(), `fast-gif-static-out-${process.pid}.gif`);
+  const resizedOutGif = join(tmpdir(), `fast-gif-resized-out-${process.pid}.gif`);
   const failedGif = join(tmpdir(), `fast-gif-failed-out-${process.pid}.gif`);
 
   beforeAll(async () => {
@@ -633,11 +662,28 @@ describe("FFmpeg Execution (8s Auto-Trim, Static 1-Frame GIF, Width & Errors)", 
         throw new Error("Failed to generate fixture JPG");
       }
     };
+    const genAnimGif = async () => {
+      const proc = Bun.spawn([
+        "ffmpeg",
+        "-y",
+        "-v",
+        "error",
+        "-f",
+        "lavfi",
+        "-i",
+        "testsrc=duration=1.2:size=400x300:rate=10",
+        largeGif,
+      ]);
+      if ((await proc.exited) !== 0) {
+        throw new Error("Failed to generate fixture GIF");
+      }
+    };
     await Promise.all([
       genVideo("512x288", 1.5, sampleMp4),
       genVideo("120x90", 1.5, narrowMp4),
       genVideo("320x180", 14, long14sMp4),
       genImage(),
+      genAnimGif(),
       writeFile(corruptMp4, "not valid media bytes"),
     ]);
   });
@@ -649,11 +695,13 @@ describe("FFmpeg Execution (8s Auto-Trim, Static 1-Frame GIF, Width & Errors)", 
         narrowMp4,
         long14sMp4,
         staticJpg,
+        largeGif,
         corruptMp4,
         expectedGif,
         narrowGif,
         trimmedGif,
         staticOutGif,
+        resizedOutGif,
         failedGif,
       ].map((p) => rm(p, { force: true }))
     );
@@ -694,6 +742,25 @@ describe("FFmpeg Execution (8s Auto-Trim, Static 1-Frame GIF, Width & Errors)", 
     expect(existsSync(staticOutGif)).toBe(false);
   });
 
+  test("downscales 400x300 animated GIF to max-160px animated GIF via resizeGif", async () => {
+    const inSize = Bun.file(largeGif).size;
+    const outPath = await resizeGif(largeGif, resizedOutGif);
+    expect(outPath).toBe(resizedOutGif);
+    expect(existsSync(resizedOutGif)).toBe(true);
+
+    const bytes = await Bun.file(resizedOutGif).bytes();
+    const header = new TextDecoder().decode(bytes.subarray(0, 6));
+    const width = bytes[6]! | (bytes[7]! << 8);
+    const height = bytes[8]! | (bytes[9]! << 8);
+    expect(header).toBe("GIF89a");
+    expect(width).toBe(160);
+    expect(height).toBe(120);
+    expect(bytes.byteLength).toBeLessThan(inSize);
+
+    await cleanupFile(resizedOutGif);
+    expect(existsSync(resizedOutGif)).toBe(false);
+  });
+
   test("does not upscale videos narrower than 160px", async () => {
     await convertToGif(narrowMp4, narrowGif);
     const bytes = await Bun.file(narrowGif).bytes();
@@ -721,6 +788,9 @@ describe("FFmpeg Execution (8s Auto-Trim, Static 1-Frame GIF, Width & Errors)", 
     );
     await expect(convertImageToGif(corruptMp4, failedGif)).rejects.toThrow(
       "ffmpeg image convert failed"
+    );
+    await expect(resizeGif(corruptMp4, failedGif)).rejects.toThrow(
+      "ffmpeg gif resize failed"
     );
     expect(existsSync(failedGif)).toBe(false);
   });

@@ -86,9 +86,9 @@ describe("Bot Message Handler (Twitter/X & TikTok + @bot User Uploads)", () => {
     expect(convertCalls).toBe(0);
   });
 
-  test("processes @bot user uploads with <= 4 MB & <= 20s limits, caps at 4 attachments, and supports reply + @bot", async () => {
+  test("processes @bot user uploads with <= 4 MB & <= 20s limits, downscales uploaded GIFs to 160px, caps at 4 attachments, and supports reply + @bot", async () => {
     const uploadFiles = await Promise.all(
-      Array.from({ length: 4 }, async (_, i) => {
+      Array.from({ length: 5 }, async (_, i) => {
         const p = join(tmpdir(), `fast-gif-up-${i}-${process.pid}.gif`);
         await writeFile(p, `GIF89a_${i}`);
         return p;
@@ -97,18 +97,20 @@ describe("Bot Message Handler (Twitter/X & TikTok + @bot User Uploads)", () => {
 
     const uploadedBatches: string[][] = [];
     const convertedUrls: string[] = [];
+    const resizedGifUrls: string[] = [];
+    let directGifCalls = 0;
 
     // 1. Direct upload with <@777>:
     // - 5 MB photo (> 4 MB limit -> skipped immediately!)
-    // - 18s 3 MB video (OK)
+    // - 18s 3 MB video (OK -> convertToGif)
     // - 22s 2 MB video (> 20s upload limit -> rejected!)
-    // - img1 (4 MB exact -> OK)
-    // - img2 (1 MB -> OK)
-    // - ignored5 & ignored6 (skipped due to max 4 valid media cap!)
+    // - img1 (4 MB exact -> OK -> convertImageToGif)
+    // - big480p.gif (2 MB GIF -> OK -> resizeGif to 160px, NOT downloadDirectGif!)
+    // - ignored5 (skipped due to max 4 valid media cap!)
     await processMessage(
       {
         author: { bot: false },
-        content: "<@777> tolong jadiin gif",
+        content: "<@777> tolong jadiin gif 160px",
         client: { user: { id: "777" } },
         attachments: [
           {
@@ -134,9 +136,9 @@ describe("Bot Message Handler (Twitter/X & TikTok + @bot User Uploads)", () => {
             size: 4 * 1024 * 1024,
           },
           {
-            url: "https://cdn.discordapp.com/attachments/1/img2.webp",
-            contentType: "image/webp",
-            size: 1024 * 1024,
+            url: "https://cdn.discordapp.com/attachments/1/big480p.gif",
+            contentType: "image/gif",
+            size: 2 * 1024 * 1024,
           },
           {
             url: "https://cdn.discordapp.com/attachments/1/ignored5.jpg",
@@ -149,30 +151,40 @@ describe("Bot Message Handler (Twitter/X & TikTok + @bot User Uploads)", () => {
         },
       },
       {
+        downloadDirectGif: async () => {
+          directGifCalls++;
+          return { status: "ok", path: uploadFiles[4]! };
+        },
         convertToGif: async (url) => {
           convertedUrls.push(url);
           return uploadFiles[0]!;
         },
         convertImageToGif: async (url) => {
           convertedUrls.push(url);
-          return url.includes("img1") ? uploadFiles[1]! : uploadFiles[2]!;
+          return uploadFiles[1]!;
+        },
+        resizeGif: async (url) => {
+          resizedGifUrls.push(url);
+          return uploadFiles[2]!;
         },
       }
     );
 
+    expect(directGifCalls).toBe(0);
     expect(convertedUrls).toEqual([
       "https://cdn.discordapp.com/attachments/1/ok18s.mp4",
       "https://cdn.discordapp.com/attachments/1/img1.png",
-      "https://cdn.discordapp.com/attachments/1/img2.webp",
+    ]);
+    expect(resizedGifUrls).toEqual([
+      "https://cdn.discordapp.com/attachments/1/big480p.gif",
     ]);
     expect(uploadedBatches).toEqual([[uploadFiles[0]!, uploadFiles[1]!, uploadFiles[2]!]]);
     expect(existsSync(uploadFiles[0]!)).toBe(false);
     expect(existsSync(uploadFiles[1]!)).toBe(false);
     expect(existsSync(uploadFiles[2]!)).toBe(false);
 
-    // 2. Reply to another user's attachment message while tagging <@!777>
+    // 2. Reply to another user's GIF + image message while tagging <@!777>
     const refBatches: string[][] = [];
-    let seenMaxGifBytes = 0;
     await processMessage(
       {
         author: { bot: false },
@@ -188,7 +200,7 @@ describe("Bot Message Handler (Twitter/X & TikTok + @bot User Uploads)", () => {
               size: 512 * 1024,
             },
             {
-              url: "https://cdn.discordapp.com/attachments/1/broken.gif",
+              url: "https://cdn.discordapp.com/attachments/1/replied_big.gif",
               contentType: "image/gif",
               size: 1024 * 1024,
             },
@@ -199,17 +211,14 @@ describe("Bot Message Handler (Twitter/X & TikTok + @bot User Uploads)", () => {
         },
       },
       {
-        downloadDirectGif: async (_url, maxBytes) => {
-          seenMaxGifBytes = maxBytes ?? 0;
-          return { status: "unavailable" };
-        },
         convertImageToGif: async () => uploadFiles[3]!,
+        resizeGif: async () => uploadFiles[4]!,
       }
     );
 
-    expect(seenMaxGifBytes).toBe(4 * 1024 * 1024);
-    expect(refBatches).toEqual([[uploadFiles[3]!]]);
+    expect(refBatches).toEqual([[uploadFiles[3]!, uploadFiles[4]!]]);
     expect(existsSync(uploadFiles[3]!)).toBe(false);
+    expect(existsSync(uploadFiles[4]!)).toBe(false);
 
     // 3. Deleted/inaccessible replied message does not crash
     await processMessage({
@@ -437,6 +446,29 @@ describe("Bot Message Handler (Twitter/X & TikTok + @bot User Uploads)", () => {
       }
     );
 
+    expect(uploaded).toEqual([[directGif]]);
+
+    // Direct GIF URL itself unavailable -> does not try ffprobe on .gif
+    await processMessage(
+      {
+        author: { bot: false },
+        content: "https://x.com/u/status/223",
+        reply: async (opts) => {
+          uploaded.push(opts.files);
+        },
+      },
+      {
+        fetchMediaFromUrl: async () => [
+          {
+            url: "https://gif.fxtwitter.com/tweet_video/OnlyGif.gif",
+            isGif: true,
+            isImage: false,
+            gifUrl: "https://gif.fxtwitter.com/tweet_video/OnlyGif.gif",
+          },
+        ],
+        downloadDirectGif: async () => ({ status: "unavailable" }),
+      }
+    );
     expect(uploaded).toEqual([[directGif]]);
 
     await processMessage(

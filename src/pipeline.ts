@@ -16,6 +16,7 @@ export const MAX_UPLOAD_BYTES = 4 * 1024 * 1024; // 4 MB per user-uploaded asset
 const MAX_GIF_DURATION_SECONDS = 8;
 const MAX_GIF_WIDTH = 160;
 export const MAX_GIF_BYTES = 10 * 1024 * 1024; // 10 MB Discord attachment limit
+const TIKTOK_TIMEOUT_MS = 20_000;
 const USER_AGENT =
   "fast-gif-discord-bot/1.0 (+https://github.com/adhamfaraitodi/fast-gif)";
 
@@ -109,6 +110,7 @@ interface VxResponse {
 
 interface TikWmResponse {
   code?: number;
+  msg?: string;
   data?: {
     play?: string;
     duration?: number;
@@ -156,11 +158,11 @@ export function extractUploadedMedia(
       mime === "image/gif" ||
       (noSpecificMime && /\.gif(?:$|[?#])/i.test(nameOrUrl))
     ) {
+      // Omit gifUrl so user-uploaded GIFs are downscaled to 160px via resizeGif
       results.push({
         url: att.url,
         isGif: true,
         isImage: false,
-        gifUrl: att.url,
       });
     } else if (
       RASTER_IMAGE_MIMES.has(mime) ||
@@ -360,46 +362,68 @@ export async function fetchTwitterMedia(
 
 export async function fetchTikTokMedia(
   tiktokUrl: string,
-  apiBaseUrl = process.env.TIKWM_API_URL ?? "https://www.tikwm.com/api/"
+  apiBaseUrl = process.env.TIKWM_API_URL ?? "https://www.tikwm.com/api/",
+  retryDelayMs = 1_200
 ): Promise<TwitterMedia[]> {
-  try {
-    const sep = apiBaseUrl.includes("?") ? "&" : "?";
-    const res = await fetch(
-      `${apiBaseUrl}${sep}url=${encodeURIComponent(tiktokUrl)}`,
-      {
+  const sep = apiBaseUrl.includes("?") ? "&" : "?";
+  const endpoint = `${apiBaseUrl}${sep}url=${encodeURIComponent(tiktokUrl)}`;
+
+  // 20s timeout covers TikWM's ~11s mobile-node fallback on restricted web-embeds,
+  // plus 1x retry if TikWM's free 1-req/s rate limit is hit.
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const res = await fetch(endpoint, {
         headers: { Accept: "application/json", "User-Agent": USER_AGENT },
-        signal: AbortSignal.timeout(10_000),
+        signal: AbortSignal.timeout(TIKTOK_TIMEOUT_MS),
+      });
+
+      if (res.status === 429) {
+        if (attempt === 0) {
+          await Bun.sleep(retryDelayMs);
+          continue;
+        }
+        return [];
       }
-    );
-    if (!res.ok) return [];
+      if (!res.ok) return [];
 
-    const payload = (await res.json()) as TikWmResponse;
-    if (payload.code !== 0 || !payload.data) return [];
+      const payload = (await res.json()) as TikWmResponse;
+      if (payload.code !== 0 || !payload.data) {
+        if (
+          attempt === 0 &&
+          /limit|busy|too many/i.test(payload.msg ?? "")
+        ) {
+          await Bun.sleep(retryDelayMs);
+          continue;
+        }
+        return [];
+      }
 
-    if (Array.isArray(payload.data.images) && payload.data.images.length > 0) {
-      return payload.data.images.filter(isHttpUrl).map((url) => ({
-        url,
-        isGif: false,
-        isImage: true,
-      }));
-    }
-
-    if (isHttpUrl(payload.data.play)) {
-      const duration =
-        typeof payload.data.duration === "number" && payload.data.duration > 0
-          ? payload.data.duration
-          : undefined;
-      return [
-        {
-          url: payload.data.play,
-          ...(duration !== undefined ? { duration } : {}),
+      if (Array.isArray(payload.data.images) && payload.data.images.length > 0) {
+        return payload.data.images.filter(isHttpUrl).map((url) => ({
+          url,
           isGif: false,
-          isImage: false,
-        },
-      ];
+          isImage: true,
+        }));
+      }
+
+      if (isHttpUrl(payload.data.play)) {
+        const duration =
+          typeof payload.data.duration === "number" && payload.data.duration > 0
+            ? payload.data.duration
+            : undefined;
+        return [
+          {
+            url: payload.data.play,
+            ...(duration !== undefined ? { duration } : {}),
+            isGif: false,
+            isImage: false,
+          },
+        ];
+      }
+      return [];
+    } catch {
+      return [];
     }
-  } catch {
-    return [];
   }
 
   return [];
@@ -591,6 +615,47 @@ export async function convertImageToGif(
     await cleanupFile(outputPath);
     throw new Error(
       `ffmpeg image convert failed (${exitCode}): ${stderr.trim()}`
+    );
+  }
+
+  return outputPath;
+}
+
+export async function resizeGif(
+  inputUrlOrPath: string,
+  outputPath = join(tmpdir(), `fast-gif-${crypto.randomUUID()}.gif`)
+): Promise<string> {
+  const complexFilter =
+    `scale=min(${MAX_GIF_WIDTH}\\,iw):-1:flags=lanczos,split[s0][s1];` +
+    `[s0]palettegen[p];` +
+    `[s1][p]paletteuse=dither=bayer:bayer_scale=5:alpha_threshold=128`;
+
+  const proc = Bun.spawn(
+    [
+      "ffmpeg",
+      "-y",
+      "-v",
+      "error",
+      "-i",
+      inputUrlOrPath,
+      "-filter_complex",
+      complexFilter,
+      "-loop",
+      "0",
+      outputPath,
+    ],
+    { stdout: "ignore", stderr: "pipe" }
+  );
+
+  const [stderr, exitCode] = await Promise.all([
+    new Response(proc.stderr).text(),
+    proc.exited,
+  ]);
+
+  if (exitCode !== 0) {
+    await cleanupFile(outputPath);
+    throw new Error(
+      `ffmpeg gif resize failed (${exitCode}): ${stderr.trim()}`
     );
   }
 

@@ -2,7 +2,6 @@ import { Client, Events, GatewayIntentBits } from "discord.js";
 import {
   MAX_GIF_BYTES,
   MAX_INPUT_DURATION_SECONDS,
-  MAX_UPLOAD_BYTES,
   MAX_UPLOAD_DURATION_SECONDS,
   type TwitterMedia,
   type UploadedAttachment,
@@ -16,6 +15,7 @@ import {
   type fetchTwitterMedia,
   getVideoDuration,
   isValidDuration,
+  resizeGif,
 } from "./pipeline";
 
 export interface AttachmentCollection {
@@ -42,6 +42,7 @@ export interface PipelineDeps {
   getVideoDuration?: typeof getVideoDuration;
   convertToGif?: typeof convertToGif;
   convertImageToGif?: typeof convertImageToGif;
+  resizeGif?: typeof resizeGif;
 }
 
 const MAX_FILES_PER_REPLY = 10;
@@ -87,7 +88,6 @@ function batchFilesBySize(
 async function processAndReplyMedia(
   mediaList: TwitterMedia[],
   maxDurationSeconds: number,
-  maxDirectGifBytes: number,
   message: IncomingMessage,
   deps: PipelineDeps,
   sourceLabel: string
@@ -96,14 +96,16 @@ async function processAndReplyMedia(
   const probeDuration = deps.getVideoDuration ?? getVideoDuration;
   const makeGif = deps.convertToGif ?? convertToGif;
   const makeImageGif = deps.convertImageToGif ?? convertImageToGif;
+  const makeResizedGif = deps.resizeGif ?? resizeGif;
 
   const createdFiles: string[] = [];
   try {
     const results = await Promise.all(
       mediaList.map(async (media): Promise<string | null> => {
         try {
+          // Twitter GIFs: direct pass-through (<= 10 MB), fallback to MP4 stream if unavailable
           if (media.isGif && media.gifUrl) {
-            const direct = await fetchDirectGif(media.gifUrl, maxDirectGifBytes);
+            const direct = await fetchDirectGif(media.gifUrl);
             if (direct.status === "ok") {
               createdFiles.push(direct.path);
               return direct.path;
@@ -115,6 +117,11 @@ async function processAndReplyMedia(
             ) {
               return null;
             }
+          } else if (media.isGif) {
+            // User-uploaded GIFs: downscale to max 160px while preserving animation & transparency
+            const path = await makeResizedGif(media.url);
+            createdFiles.push(path);
+            return path;
           }
 
           if (media.isImage) {
@@ -188,7 +195,6 @@ export async function processMessage(
       await processAndReplyMedia(
         uploadedMedia,
         MAX_UPLOAD_DURATION_SECONDS,
-        MAX_UPLOAD_BYTES,
         message,
         deps,
         "user upload"
@@ -209,7 +215,6 @@ export async function processMessage(
       await processAndReplyMedia(
         mediaList,
         MAX_INPUT_DURATION_SECONDS,
-        MAX_GIF_BYTES,
         message,
         deps,
         url
