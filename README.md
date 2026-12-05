@@ -1,15 +1,41 @@
 # fast-gif
 
-Discord bot (Bun + `discord.js` + FFmpeg) that passively converts **Twitter/X** & **TikTok** links — plus **user-uploaded media when tagging `@bot`** — into Favorite-able max `160px` `.gif` attachments:
+Discord bot (Bun + `discord.js` + FFmpeg) that passively converts **Twitter/X**, **TikTok**, **Instagram (Posts & Reels)**, & **Facebook (Reels, Videos & Share Posts)** links — plus **user-uploaded media when tagging `@bot`** — into Favorite-able max `160px` `.gif` attachments:
 
 - **Twitter GIF Pass-Through (`<= 10 MB`)**: Downloads `.gif` assets directly with size & `GIF8` magic-header validation only (zero FFmpeg processing), falling back to MP4 conversion if needed.
-- **Link Videos (`<= 25s` input, auto-trimmed to first `8s`)**: Accepts Twitter/X & TikTok videos up to `25` seconds (with `20s` timeout + automatic 1x rate-limit retry on TikTok), auto-trims to the first `8` seconds, and encodes to a crisp max `160px`, `10 FPS` 2-pass custom-palette `.gif`.
-- **Static Images -> 1-Frame GIF**: Converts static Twitter/X photos and TikTok photo-carousel slides into compact (`~8 KB`) max `160px` 1-frame `.gif` files so Discord renders the ⭐ **Add to Favorites** button (free sticker behavior).
-- **User Media Upload (`@bot` mention, max 4 attachments, `<= 4 MB` each)**: Upload images, GIFs, or videos with `@bot` (or reply to an existing media message with `@bot`) to convert up to **4 media attachments** concurrently:
+- **Link Videos (`<= 25s` input, auto-trimmed to first `8s`)**: Accepts Twitter/X, TikTok, Instagram, & Facebook videos/Reels up to `25` seconds (with `20s` timeout + 1x retry on TikTok, multi-tier InstaFix fallback on Instagram, and Facebed + `fb.watch` resolution on Facebook), auto-trims to the first `8` seconds, and encodes to a crisp max `160px`, `10 FPS` 2-pass custom-palette `.gif`.
+- **Static Images -> 1-Frame GIF**: Converts static Twitter/X photos, TikTok photo-carousel slides, Instagram `/p/` image/carousel posts (`?img_index=N`, `/share/p/`), and Facebook `/share/p/` photo posts into compact (`~8–18 KB`) max `160px` 1-frame `.gif` files so Discord renders the ⭐ **Add to Favorites** button (free sticker behavior).
+- **User Media Upload (`@bot` mention, max 4 attachments, `<= 4 MB` each)**: Upload images, GIFs, WebPs, or videos with `@bot` (or reply to an existing media message with `@bot`) to convert up to **4 media attachments** concurrently:
   - **Images** -> 1-frame `160px` GIF.
   - **GIFs & WebP (static or animated, e.g. saved Discord emoji)** -> downscaled to max `160px` GIF (preserving animation & transparency).
   - **Videos (`<= 20s`)** -> auto-trimmed to `8s` `160px` GIF.
-- **Parallel Multi-Asset Processing**: Processes attachments concurrently, splits replies into `<= 10 MB` / `<= 10-file` batches, and cleans up all temporary files.
+- **Railway RAM Guard & Multi-Asset Batching**: Caps global FFmpeg concurrency (`FFMPEG_CONCURRENCY = 2`, `-threads 1`, `60s` kill timeout), splits replies into `<= 10 MB` / `<= 10-file` batches, and cleans up all temporary files.
+
+## Sprint Changelog
+
+| Sprint | Area | What Changed |
+| :--- | :--- | :--- |
+| **Sprint 1** | Core Bot & Twitter/X MVP | Passive `x.com` / `twitter.com` listener, FxTwitter + VxTwitter fallback, `<= 15s` video -> `160px` `10 FPS` 2-pass custom-palette GIF, direct Twitter `.gif` pass-through (`<= 10 MB`), Dockerfile, GitHub Actions CI (`actions/checkout@v5`), and Railway CD. |
+| **Sprint 2** | Auto-Trim & Multi-Asset | Raised video acceptance to `20s` with `7s` stream auto-trim (`-t` before `-i`), parallel multi-asset tweet & quote-tweet processing, and `<= 10 MB` / `<= 10-file` Discord reply batching. |
+| **Sprint 3** | Multi-Platform, `@bot` Uploads, WebP & Railway Optimization | Added **TikTok** (`20s` timeout + 1x retry), **Instagram** (`/reel/`, `/p/` image & carousel posts, `?img_index=N`, `/share/`), & **Facebook** (`/share/r|v|p/`, `/reel/`, `/watch`, `fb.watch`); raised link video limit to **`25s`** (`8s` auto-trim); static image -> 1-frame `160px` GIF; **`@bot` user upload / reply** (max 4 files, `<= 4 MB` each, `<= 20s` video, **`160px` GIF + static/animated WebP downscaler**); pinned static **FFmpeg `9.0.2`** (`webp_anim`); and added global Railway RAM limiter (`max 2` FFmpeg processes, `-threads 1`). |
+| **Sprint 4** | Modular Architecture & Test Suite Split | Split monolithic `src/pipeline.ts` (`928` lines) into single-responsibility modules (`src/media.ts`, `src/ffmpeg.ts`, `src/extractors/{ogp,twitter,tiktok,instagram,facebook,index}.ts` + thin `src/pipeline.ts` barrel), deduplicated Fx/VxTwitter & Instagram/Facebook OGP parsers, and split `tests/pipeline.test.ts` (`1,344` lines) into `tests/{media,extractors,ffmpeg}.test.ts`. |
+
+## Project Structure
+
+```text
+src/
+├── bot.ts                  # Discord message listener, @bot trigger & 10 MB reply batching
+├── media.ts                # Constants, types, URL regex, duration & upload validators
+├── ffmpeg.ts               # Global FIFO concurrency limiter, FFmpeg/ffprobe & GIF downloader
+├── pipeline.ts             # Public barrel re-exporting media, ffmpeg & extractors
+└── extractors/
+    ├── index.ts            # Unified fetchMediaFromUrl host router
+    ├── ogp.ts              # Shared OGP <meta> & HTTP redirect helpers (Instagram/Facebook)
+    ├── twitter.ts          # FxTwitter + VxTwitter extractor
+    ├── tiktok.ts           # TikWM extractor (20s timeout + 1x rate-limit retry)
+    ├── instagram.ts        # Instagram Reels, /p/ carousels & /share/ resolver
+    └── facebook.ts         # Facebook Reels, Videos, /share/ & fb.watch resolver
+```
 
 ## Local Setup
 

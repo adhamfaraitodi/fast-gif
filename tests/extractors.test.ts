@@ -1,0 +1,777 @@
+import { describe, expect, test } from "bun:test";
+import {
+  fetchFacebookMedia,
+  fetchInstagramMedia,
+  fetchInstagramReelMedia,
+  fetchMediaFromUrl,
+  fetchTikTokMedia,
+  fetchTwitterMedia,
+} from "../src/extractors";
+
+describe("FxTwitter + VxTwitter Multi-Asset Extractor (Video, GIF & Static Image)", () => {
+  test("extracts videos, GIFs, and static photos (deduplicated), quoted tweets, and VxTwitter fallback", async () => {
+    let vxCalls = 0;
+
+    const fxServer = Bun.serve({
+      port: 0,
+      fetch(req) {
+        const { pathname } = new URL(req.url);
+        if (pathname === "/i/status/101") {
+          return Response.json({
+            code: 200,
+            tweet: {
+              media: {
+                videos: [
+                  {
+                    type: "video",
+                    url: "https://video.twimg.com/ext/101.mp4",
+                    duration: 22.5,
+                  },
+                ],
+              },
+              quote: {
+                media: {
+                  photos: [{ type: "photo", url: "https://pbs.twimg.com/q.jpg" }],
+                },
+              },
+            },
+          });
+        }
+        if (pathname === "/i/status/102") {
+          return Response.json({
+            code: 200,
+            tweet: {
+              media: {
+                photos: [
+                  { type: "photo", url: "https://pbs.twimg.com/media/img102.jpg" },
+                ],
+              },
+            },
+          });
+        }
+        if (pathname === "/i/status/103") {
+          return Response.json({
+            code: 200,
+            tweet: {
+              media: {
+                all: [
+                  {
+                    type: "video",
+                    url: "https://video.twimg.com/ext/multi1.mp4",
+                    duration: 12.0,
+                  },
+                  {
+                    type: "photo",
+                    url: "https://pbs.twimg.com/media/photo_mid.png",
+                  },
+                  {
+                    type: "gif",
+                    url: "https://video.twimg.com/tweet_video/AbC123.mp4",
+                    duration: 0,
+                  },
+                ],
+                videos: [
+                  {
+                    type: "video",
+                    url: "https://video.twimg.com/ext/multi1.mp4",
+                    duration: 12.0,
+                  },
+                  {
+                    type: "gif",
+                    url: "https://video.twimg.com/tweet_video/AbC123.mp4",
+                    duration: 0,
+                  },
+                ],
+                photos: [
+                  {
+                    type: "photo",
+                    url: "https://pbs.twimg.com/media/photo_mid.png",
+                  },
+                ],
+              },
+            },
+          });
+        }
+        if (pathname === "/i/status/104") {
+          return Response.json({
+            code: 200,
+            tweet: {
+              quote: {
+                media: {
+                  photos: [
+                    { type: "photo", url: "https://pbs.twimg.com/media/qt_pic.jpg" },
+                  ],
+                },
+              },
+            },
+          });
+        }
+        if (pathname === "/i/status/105") {
+          return Response.json({
+            code: 200,
+            tweet: {
+              media: {
+                videos: [{ type: "video", url: "file:///etc/passwd", duration: 4 }],
+              },
+            },
+          });
+        }
+        return new Response("Upstream error", { status: 502 });
+      },
+    });
+
+    const vxServer = Bun.serve({
+      port: 0,
+      fetch(req) {
+        vxCalls++;
+        const { pathname } = new URL(req.url);
+        if (pathname === "/i/status/201") {
+          return Response.json({
+            media_extended: [
+              { type: "image", url: "https://pbs.twimg.com/media/201.jpg" },
+              {
+                type: "video",
+                url: "https://video.twimg.com/ext/201a.mp4",
+                duration_millis: 18200,
+              },
+              {
+                type: "video",
+                url: "https://video.twimg.com/tweet_video/VxGif201b.mp4",
+                duration_millis: 0,
+              },
+            ],
+          });
+        }
+        return Response.json({}, { status: 404 });
+      },
+    });
+
+    try {
+      const endpoints = {
+        fxBaseUrl: `http://127.0.0.1:${fxServer.port}`,
+        vxBaseUrl: `http://127.0.0.1:${vxServer.port}`,
+        gifBaseUrl: "https://gif.fxtwitter.com",
+      };
+
+      expect(
+        await fetchTwitterMedia("https://x.com/u/statuses/101?s=20", endpoints)
+      ).toEqual([
+        {
+          url: "https://video.twimg.com/ext/101.mp4",
+          duration: 22.5,
+          isGif: false,
+          isImage: false,
+          gifUrl: undefined,
+        },
+      ]);
+
+      expect(
+        await fetchTwitterMedia("https://x.com/u/status/102", endpoints)
+      ).toEqual([
+        {
+          url: "https://pbs.twimg.com/media/img102.jpg",
+          duration: undefined,
+          isGif: false,
+          isImage: true,
+          gifUrl: undefined,
+        },
+      ]);
+      expect(vxCalls).toBe(0);
+
+      expect(
+        await fetchTwitterMedia("https://x.com/u/status/103", endpoints)
+      ).toEqual([
+        {
+          url: "https://video.twimg.com/ext/multi1.mp4",
+          duration: 12.0,
+          isGif: false,
+          isImage: false,
+          gifUrl: undefined,
+        },
+        {
+          url: "https://pbs.twimg.com/media/photo_mid.png",
+          duration: undefined,
+          isGif: false,
+          isImage: true,
+          gifUrl: undefined,
+        },
+        {
+          url: "https://video.twimg.com/tweet_video/AbC123.mp4",
+          duration: undefined,
+          isGif: true,
+          isImage: false,
+          gifUrl: "https://gif.fxtwitter.com/tweet_video/AbC123.gif",
+        },
+      ]);
+
+      expect(
+        await fetchTwitterMedia("https://x.com/u/status/104", endpoints)
+      ).toEqual([
+        {
+          url: "https://pbs.twimg.com/media/qt_pic.jpg",
+          duration: undefined,
+          isGif: false,
+          isImage: true,
+          gifUrl: undefined,
+        },
+      ]);
+
+      expect(
+        await fetchTwitterMedia("https://x.com/u/status/105", endpoints)
+      ).toEqual([]);
+
+      expect(
+        await fetchTwitterMedia("https://twitter.com/u/status/201", endpoints)
+      ).toEqual([
+        {
+          url: "https://pbs.twimg.com/media/201.jpg",
+          duration: undefined,
+          isGif: false,
+          isImage: true,
+          gifUrl: undefined,
+        },
+        {
+          url: "https://video.twimg.com/ext/201a.mp4",
+          duration: 18.2,
+          isGif: false,
+          isImage: false,
+          gifUrl: undefined,
+        },
+        {
+          url: "https://video.twimg.com/tweet_video/VxGif201b.mp4",
+          duration: undefined,
+          isGif: true,
+          isImage: false,
+          gifUrl: "https://gif.fxtwitter.com/tweet_video/VxGif201b.gif",
+        },
+      ]);
+      expect(vxCalls).toBe(1);
+    } finally {
+      fxServer.stop(true);
+      vxServer.stop(true);
+    }
+  });
+});
+
+describe("TikTok Extractor (20s Timeout + 1x Rate-Limit Retry) & Unified Router", () => {
+  test("extracts TikTok video & slides, retries once on TikWM rate limit, and ignores Tenor/Klipy", async () => {
+    let rateLimitedCalls = 0;
+    const tikServer = Bun.serve({
+      port: 0,
+      fetch(req) {
+        const target = new URL(req.url).searchParams.get("url") ?? "";
+        if (target.includes("vid1")) {
+          return Response.json({
+            code: 0,
+            data: {
+              play: "https://v16m.tiktokcdn.com/video1.mp4",
+              duration: 21,
+            },
+          });
+        }
+        if (target.includes("ratelimit")) {
+          rateLimitedCalls++;
+          if (rateLimitedCalls === 1) {
+            return Response.json({
+              code: -1,
+              msg: "Free Api Limit: 1 request / second.",
+            });
+          }
+          return Response.json({
+            code: 0,
+            data: {
+              play: "https://v16m.tiktokcdn.com/recovered.mp4",
+              duration: 6,
+            },
+          });
+        }
+        if (target.includes("slides")) {
+          return Response.json({
+            code: 0,
+            data: {
+              images: [
+                "https://p16.tiktokcdn.com/slide1.jpeg",
+                "https://p16.tiktokcdn.com/slide2.jpeg",
+              ],
+              duration: 0,
+            },
+          });
+        }
+        return Response.json({ code: -1, msg: "Url parsing is failed!" });
+      },
+    });
+
+    try {
+      const tikApi = `http://127.0.0.1:${tikServer.port}/api/`;
+
+      expect(
+        await fetchTikTokMedia("https://vt.tiktok.com/vid1/", tikApi, 5)
+      ).toEqual([
+        {
+          url: "https://v16m.tiktokcdn.com/video1.mp4",
+          duration: 21,
+          isGif: false,
+          isImage: false,
+        },
+      ]);
+
+      // Rate-limited on 1st attempt -> auto-retries once and succeeds!
+      expect(
+        await fetchTikTokMedia("https://www.tiktok.com/@u/video/ratelimit", tikApi, 5)
+      ).toEqual([
+        {
+          url: "https://v16m.tiktokcdn.com/recovered.mp4",
+          duration: 6,
+          isGif: false,
+          isImage: false,
+        },
+      ]);
+      expect(rateLimitedCalls).toBe(2);
+
+      expect(
+        await fetchTikTokMedia("https://www.tiktok.com/@u/photo/slides", tikApi, 5)
+      ).toEqual([
+        {
+          url: "https://p16.tiktokcdn.com/slide1.jpeg",
+          isGif: false,
+          isImage: true,
+        },
+        {
+          url: "https://p16.tiktokcdn.com/slide2.jpeg",
+          isGif: false,
+          isImage: true,
+        },
+      ]);
+
+      // Non-rate-limit error fails fast without retry
+      expect(
+        await fetchTikTokMedia("https://vt.tiktok.com/fail/", tikApi, 5)
+      ).toEqual([]);
+
+      expect(
+        await fetchMediaFromUrl("https://tenor.com/view/anime-goku-gif-8246706")
+      ).toEqual([]);
+      expect(
+        await fetchMediaFromUrl("https://klipy.com/gifs/begone-witch")
+      ).toEqual([]);
+      expect(await fetchMediaFromUrl("not-a-valid-url")).toEqual([]);
+    } finally {
+      tikServer.stop(true);
+    }
+  });
+});
+
+describe("Instagram Reels & Posts Extractor (Primary + Fallback + /share/)", () => {
+  test("resolves CDN MP4 redirect, falls back on primary error, handles direct video/mp4 stream & share links, and rejects login redirects", async () => {
+    let primaryHits = 0;
+
+    const primaryServer = Bun.serve({
+      port: 0,
+      fetch(req) {
+        primaryHits++;
+        const { pathname } = new URL(req.url);
+        if (pathname === "/videos/OKCODE1/1") {
+          return new Response(null, {
+            status: 302,
+            headers: {
+              Location: "https://scontent.cdninstagram.com/v/t2/reel1.mp4",
+            },
+          });
+        }
+        if (pathname === "/videos/LOGINWALL/1") {
+          return new Response(null, {
+            status: 302,
+            headers: {
+              Location: "https://www.instagram.com/accounts/login/",
+            },
+          });
+        }
+        return new Response("error", { status: 500 });
+      },
+    });
+
+    const fallbackServer = Bun.serve({
+      port: 0,
+      fetch(req) {
+        const { pathname } = new URL(req.url);
+        if (pathname === "/videos/FALLBACK2/1") {
+          return new Response(null, {
+            status: 302,
+            headers: {
+              Location: "https://scontent.cdninstagram.com/v/t2/reel2.mp4",
+            },
+          });
+        }
+        if (pathname === "/reel/DIRECT3") {
+          return new Response(new Uint8Array([0]), {
+            status: 206,
+            headers: { "Content-Type": "video/mp4" },
+          });
+        }
+        return new Response("not found", { status: 404 });
+      },
+    });
+
+    const shareServer = Bun.serve({
+      port: 0,
+      fetch(req) {
+        const { pathname } = new URL(req.url);
+        if (pathname === "/share/reel/SHAREXYZ/") {
+          return new Response(null, {
+            status: 302,
+            headers: {
+              Location: "https://www.instagram.com/reel/OKCODE1/?igsh=1",
+            },
+          });
+        }
+        return new Response("not found", { status: 404 });
+      },
+    });
+
+    try {
+      const igEndpoints = {
+        primaryBaseUrl: `http://127.0.0.1:${primaryServer.port}`,
+        fallbackBaseUrl: `http://127.0.0.1:${fallbackServer.port}`,
+        directReelBaseUrl: `http://127.0.0.1:${fallbackServer.port}`,
+      };
+
+      // 1) Primary 302 -> scontent.cdninstagram.com MP4
+      expect(
+        await fetchInstagramReelMedia(
+          "https://www.instagram.com/reel/OKCODE1/?igsh=abc",
+          igEndpoints
+        )
+      ).toEqual([
+        {
+          url: "https://scontent.cdninstagram.com/v/t2/reel1.mp4",
+          isGif: false,
+          isImage: false,
+        },
+      ]);
+      expect(primaryHits).toBe(1);
+
+      // 2) Primary 500 -> Fallback 302 succeeds (/username/reel/{code} format)
+      expect(
+        await fetchInstagramReelMedia(
+          "https://www.instagram.com/nasa/reels/FALLBACK2/",
+          igEndpoints
+        )
+      ).toEqual([
+        {
+          url: "https://scontent.cdninstagram.com/v/t2/reel2.mp4",
+          isGif: false,
+          isImage: false,
+        },
+      ]);
+
+      // 3) Direct 206 video/mp4 fallback succeeds
+      expect(
+        await fetchInstagramReelMedia(
+          "https://instagram.com/reel/DIRECT3",
+          igEndpoints
+        )
+      ).toEqual([
+        {
+          url: `http://127.0.0.1:${fallbackServer.port}/reel/DIRECT3`,
+          isGif: false,
+          isImage: false,
+        },
+      ]);
+
+      // 4) /share/reel/ resolves redirect -> shortcode -> CDN MP4
+      expect(
+        await fetchInstagramReelMedia(
+          `http://127.0.0.1:${shareServer.port}/share/reel/SHAREXYZ/`,
+          igEndpoints
+        )
+      ).toEqual([
+        {
+          url: "https://scontent.cdninstagram.com/v/t2/reel1.mp4",
+          isGif: false,
+          isImage: false,
+        },
+      ]);
+
+      // 5) Login redirect / private / non-reel returns []
+      expect(
+        await fetchInstagramReelMedia(
+          "https://www.instagram.com/reel/LOGINWALL/",
+          igEndpoints
+        )
+      ).toEqual([]);
+      expect(
+        await fetchInstagramReelMedia("https://www.instagram.com/nasa/", igEndpoints)
+      ).toEqual([]);
+    } finally {
+      primaryServer.stop(true);
+      fallbackServer.stop(true);
+      shareServer.stop(true);
+    }
+  });
+
+  test("extracts Instagram /p/ image posts, multi-slide carousels, ?img_index=N, /share/p/ links, and /p/ video posts", async () => {
+    const postServer = Bun.serve({
+      port: 0,
+      fetch(req) {
+        const { pathname } = new URL(req.url);
+        if (pathname === "/p/SINGLEIMG") {
+          return new Response(
+            `<html><head>
+              <meta name="twitter:image" content="/images/SINGLEIMG/1"/>
+              <meta property="og:image" content="/images/SINGLEIMG/1"/>
+            </head></html>`,
+            { headers: { "Content-Type": "text/html" } }
+          );
+        }
+        if (pathname === "/images/SINGLEIMG/1") {
+          return new Response(null, {
+            status: 302,
+            headers: {
+              Location: "https://scontent.cdninstagram.com/v/t51/photo1.jpg",
+            },
+          });
+        }
+        if (pathname === "/p/CAROUSEL3") {
+          return new Response(
+            `<html><head>
+              <meta property="og:image" content="/images/CAROUSEL3/1"/>
+              <meta property="og:image" content="/images/CAROUSEL3/2"/>
+              <meta property="og:video" content="/videos/CAROUSEL3/3"/>
+              <meta property="og:image" content="/images/CAROUSEL3/3"/>
+            </head></html>`,
+            { headers: { "Content-Type": "text/html" } }
+          );
+        }
+        if (pathname === "/images/CAROUSEL3/1") {
+          return new Response(null, {
+            status: 302,
+            headers: {
+              Location: "https://scontent.cdninstagram.com/v/t51/slide1.jpg",
+            },
+          });
+        }
+        if (pathname === "/images/CAROUSEL3/2") {
+          return new Response(null, {
+            status: 302,
+            headers: {
+              Location: "https://scontent.cdninstagram.com/v/t51/slide2.webp",
+            },
+          });
+        }
+        if (pathname === "/videos/CAROUSEL3/3") {
+          return new Response(null, {
+            status: 302,
+            headers: {
+              Location: "https://scontent.cdninstagram.com/v/t2/slide3.mp4",
+            },
+          });
+        }
+        if (pathname === "/share/p/SHAREP1/") {
+          return new Response(null, {
+            status: 302,
+            headers: {
+              Location: "https://www.instagram.com/p/SINGLEIMG/?utm_source=ig_web",
+            },
+          });
+        }
+        return new Response("not found", { status: 404 });
+      },
+    });
+
+    try {
+      const base = `http://127.0.0.1:${postServer.port}`;
+      const igEndpoints = {
+        primaryBaseUrl: base,
+        fallbackBaseUrl: base,
+        directReelBaseUrl: base,
+      };
+
+      // 1) Single image /p/ post -> deduplicated isImage: true
+      expect(
+        await fetchInstagramMedia(
+          "https://www.instagram.com/p/SINGLEIMG/",
+          igEndpoints
+        )
+      ).toEqual([
+        {
+          url: "https://scontent.cdninstagram.com/v/t51/photo1.jpg",
+          isGif: false,
+          isImage: true,
+        },
+      ]);
+
+      // 2) Carousel with 2 photos + 1 video (poster og:image for slide 3 skipped!)
+      expect(
+        await fetchInstagramMedia(
+          "https://www.instagram.com/natgeo/p/CAROUSEL3/",
+          igEndpoints
+        )
+      ).toEqual([
+        {
+          url: "https://scontent.cdninstagram.com/v/t51/slide1.jpg",
+          isGif: false,
+          isImage: true,
+        },
+        {
+          url: "https://scontent.cdninstagram.com/v/t51/slide2.webp",
+          isGif: false,
+          isImage: true,
+        },
+        {
+          url: "https://scontent.cdninstagram.com/v/t2/slide3.mp4",
+          isGif: false,
+          isImage: false,
+        },
+      ]);
+
+      // 3) ?img_index=2 picks only slide 2
+      expect(
+        await fetchInstagramMedia(
+          "https://www.instagram.com/p/CAROUSEL3/?img_index=2",
+          igEndpoints
+        )
+      ).toEqual([
+        {
+          url: "https://scontent.cdninstagram.com/v/t51/slide2.webp",
+          isGif: false,
+          isImage: true,
+        },
+      ]);
+
+      // 4) /share/p/ redirect -> /p/SINGLEIMG -> CDN image
+      expect(
+        await fetchInstagramMedia(`${base}/share/p/SHAREP1/`, igEndpoints)
+      ).toEqual([
+        {
+          url: "https://scontent.cdninstagram.com/v/t51/photo1.jpg",
+          isGif: false,
+          isImage: true,
+        },
+      ]);
+    } finally {
+      postServer.stop(true);
+    }
+  });
+});
+
+describe("Facebook Reels, Videos & Share Posts Extractor (Facebed OGP + fb.watch)", () => {
+  test("extracts Facebook /share/r/ Reels (decoding &amp; entities), /share/p/ photos, fb.watch shortlinks, and skips login walls", async () => {
+    const fbServer = Bun.serve({
+      port: 0,
+      fetch(req) {
+        const { pathname, search } = new URL(req.url);
+        if (pathname === "/share/r/1JiMudVVyX/") {
+          return new Response(
+            `<html><head>
+              <meta property="og:video" content="https://video.fbcdn.net/v/t2/reel.mp4?efg=1&amp;oe=69D5"/>
+              <meta property="og:video:secure_url" content="https://video.fbcdn.net/v/t2/reel.mp4?efg=1&amp;oe=69D5"/>
+              <meta property="og:image" content="https://scontent.fbcdn.net/v/poster.jpg"/>
+            </head></html>`,
+            { headers: { "Content-Type": "text/html" } }
+          );
+        }
+        if (pathname === "/reel/2219749265621764" && search.includes("from=short")) {
+          return new Response(
+            `<html><head>
+              <meta property="og:video" content="https://video.fbcdn.net/v/t2/short_reel.mp4"/>
+            </head></html>`,
+            { headers: { "Content-Type": "text/html" } }
+          );
+        }
+        if (pathname === "/share/p/FBPHOTO1/") {
+          return new Response(
+            `<html><head>
+              <meta property="og:image" content="https://scontent.fbcdn.net/v/photo1.jpg?a=1&amp;b=2"/>
+              <meta property="og:image" content="https://scontent.fbcdn.net/v/photo2.jpg"/>
+            </head></html>`,
+            { headers: { "Content-Type": "text/html" } }
+          );
+        }
+        if (pathname === "/share/r/PRIVATE1/") {
+          return new Response(
+            `<html><head>
+              <meta property="og:title" content="Log in or sign up to view"/>
+            </head></html>`,
+            { headers: { "Content-Type": "text/html" } }
+          );
+        }
+        return new Response("not found", { status: 404 });
+      },
+    });
+
+    const shortServer = Bun.serve({
+      port: 0,
+      fetch() {
+        return new Response(null, {
+          status: 302,
+          headers: {
+            Location: "https://www.facebook.com/reel/2219749265621764?from=short",
+          },
+        });
+      },
+    });
+
+    try {
+      const facebedBase = `http://127.0.0.1:${fbServer.port}`;
+
+      // 1) /share/r/ decodes &amp; in fbcdn URL and drops unindexed video poster og:image
+      expect(
+        await fetchFacebookMedia(
+          "https://www.facebook.com/share/r/1JiMudVVyX/",
+          facebedBase
+        )
+      ).toEqual([
+        {
+          url: "https://video.fbcdn.net/v/t2/reel.mp4?efg=1&oe=69D5",
+          isGif: false,
+          isImage: false,
+        },
+      ]);
+
+      // 2) /share/p/ multi-photo post keeps all photos and decodes &amp;
+      expect(
+        await fetchFacebookMedia(
+          "https://www.facebook.com/share/p/FBPHOTO1/",
+          facebedBase
+        )
+      ).toEqual([
+        {
+          url: "https://scontent.fbcdn.net/v/photo1.jpg?a=1&b=2",
+          isGif: false,
+          isImage: true,
+        },
+        {
+          url: "https://scontent.fbcdn.net/v/photo2.jpg",
+          isGif: false,
+          isImage: true,
+        },
+      ]);
+
+      // 3) Shortlink redirect (like fb.watch) resolves to facebook.com path -> facebed
+      expect(
+        await fetchFacebookMedia(
+          `http://127.0.0.1:${shortServer.port}/abcXYZ/`,
+          facebedBase,
+          true
+        )
+      ).toEqual([
+        {
+          url: "https://video.fbcdn.net/v/t2/short_reel.mp4",
+          isGif: false,
+          isImage: false,
+        },
+      ]);
+
+      // 4) Private / login-walled post returns []
+      expect(
+        await fetchFacebookMedia(
+          "https://www.facebook.com/share/r/PRIVATE1/",
+          facebedBase
+        )
+      ).toEqual([]);
+    } finally {
+      fbServer.stop(true);
+      shortServer.stop(true);
+    }
+  });
+});
