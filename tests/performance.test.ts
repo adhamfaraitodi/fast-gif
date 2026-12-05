@@ -10,6 +10,7 @@ import {
   convertToGif,
   downloadDirectGif,
   extractSupportedUrls,
+  ffmpegStats,
   fetchTwitterMedia,
   getVideoDuration,
 } from "../src/pipeline";
@@ -249,6 +250,8 @@ describe("Performance Benchmarks (Sprint 3)", () => {
     });
     expect(multiMedia).toHaveLength(4);
 
+    ffmpegStats.peakActive = 0;
+    ffmpegStats.peakRssBytes = 0;
     const tParallel = performance.now();
     const parallelPaths = await Promise.all(
       multiMedia.map((m) => convertToGif(m.url))
@@ -266,6 +269,8 @@ describe("Performance Benchmarks (Sprint 3)", () => {
     const heapUsedMb = memPeak.heapUsed / (1024 * 1024);
     const heapDeltaMb = (memAfter.heapUsed - memBefore.heapUsed) / (1024 * 1024);
     const gifSizeKb = gifSizeBytes / 1024;
+    const ffmpegRssMb = ffmpegStats.peakRssBytes / (1024 * 1024);
+    const worstCaseTotalMb = rssMb + ffmpegRssMb * ffmpegStats.peakActive;
 
     console.table({
       "FxTwitter extract + duration (HTTP)": { Value: `${extractMs.toFixed(2)} ms`, Budget: "< 500 ms" },
@@ -274,6 +279,9 @@ describe("Performance Benchmarks (Sprint 3)", () => {
       "4x Parallel 20s->8s 720p burst": { Value: `${parallel4xMs.toFixed(2)} ms`, Budget: "< 15000 ms" },
       "Output GIF size (trimmed 8s)": { Value: `${gifSizeKb.toFixed(1)} KB`, Budget: "< 10240 KB (Discord 10MB)" },
       "Bun Peak RSS (after 4x parallel)": { Value: `${rssMb.toFixed(1)} MB`, Budget: "< 256 MB" },
+      "FFmpeg peak RSS per process": { Value: `${ffmpegRssMb.toFixed(1)} MB`, Budget: "< 100 MB" },
+      "FFmpeg peak concurrent processes": { Value: String(ffmpegStats.peakActive), Budget: "<= 2" },
+      "Worst-case total RAM (Bun + FFmpeg)": { Value: `${worstCaseTotalMb.toFixed(1)} MB`, Budget: "< 300 MB" },
       "Bun Heap Used": { Value: `${heapUsedMb.toFixed(2)} MB`, Budget: "< 64 MB" },
       "Post-GC Heap Delta": { Value: `${heapDeltaMb.toFixed(2)} MB`, Budget: "< 5 MB" },
     });
@@ -286,5 +294,9 @@ describe("Performance Benchmarks (Sprint 3)", () => {
     expect(gifSizeBytes).toBeLessThan(10 * 1024 * 1024);
     expect(rssMb).toBeLessThan(256);
     expect(heapDeltaMb).toBeLessThan(5);
+    expect(ffmpegStats.peakActive).toBe(2);
+    expect(ffmpegRssMb).toBeGreaterThan(5); // sanity: catches KB-vs-bytes unit mix-ups
+    expect(ffmpegRssMb).toBeLessThan(100);
+    expect(worstCaseTotalMb).toBeLessThan(300);
   });
 });

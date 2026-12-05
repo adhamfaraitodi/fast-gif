@@ -4,12 +4,14 @@ import { rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  FFMPEG_CONCURRENCY,
   MAX_UPLOAD_ATTACHMENTS,
   MAX_UPLOAD_BYTES,
   MAX_UPLOAD_DURATION_SECONDS,
   cleanupFile,
   convertImageToGif,
   convertToGif,
+  createLimiter,
   downloadDirectGif,
   extractSupportedUrls,
   extractTwitterUrls,
@@ -21,6 +23,37 @@ import {
   isValidDuration,
   resizeGif,
 } from "../src/pipeline";
+
+describe("FFmpeg Concurrency Limiter (Railway RAM guard)", () => {
+  test("never runs more than N tasks at once, keeps result order, and frees the slot when a task throws", async () => {
+    const limit = createLimiter(2);
+    let active = 0;
+    let peak = 0;
+    const task = (value: number, fail = false) =>
+      limit(async () => {
+        active++;
+        peak = Math.max(peak, active);
+        await Bun.sleep(15);
+        active--;
+        if (fail) throw new Error("boom");
+        return value;
+      });
+
+    const results = await Promise.allSettled([
+      task(1),
+      task(2, true),
+      task(3),
+      task(4),
+      task(5),
+    ]);
+
+    expect(peak).toBe(2);
+    expect(
+      results.map((r) => (r.status === "fulfilled" ? r.value : "failed"))
+    ).toEqual([1, "failed", 3, 4, 5]);
+    expect(FFMPEG_CONCURRENCY).toBe(2);
+  });
+});
 
 describe("URL Regex Extraction (Twitter/X & TikTok only)", () => {
   test("isolates Twitter/X and TikTok URLs surrounded by text", () => {

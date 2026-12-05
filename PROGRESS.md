@@ -17,6 +17,7 @@
 - `resizeGif`: Downscales user-uploaded `.gif` and `.webp` (static or animated) attachments (`<= 4 MB`) to max `160px` width using 2-pass custom palette (`alpha_threshold=128`) while preserving original animation timing and transparency.
 - `convertImageToGif`: Converts static photos into compact (`~8 KB`) max `160px` 1-frame custom-palette `.gif` files so Discord users can ⭐ Favorite them as free stickers.
 - `isValidDuration`, `getVideoDuration`, & `convertToGif`: Accepts link videos up to **`25` seconds** (`MAX_INPUT_DURATION_SECONDS = 25`) and user-uploaded videos up to **`20` seconds** (`MAX_UPLOAD_DURATION_SECONDS = 20`), auto-trims input stream reads to the **first `8` seconds** (`-t 8` before `-i`), and encodes via 2-pass custom-palette `ffmpeg` (`scale=min(160,iw):-1:flags=lanczos`, `palettegen=stats_mode=diff`, `paletteuse=dither=bayer:bayer_scale=5`, `10 FPS`).
+- `runFfmpeg` + `createLimiter`: All ffmpeg work (video, image, GIF/WebP) shares one runner — **max `2` concurrent ffmpeg processes globally** (`FFMPEG_CONCURRENCY`, FIFO queue), **`-threads 2`** (~`41–53 MB` RSS per process vs `~93 MB` default), and a **`60s` kill timeout** so a hung process can never hold a slot forever.
 - `processMessage`: Processes mixed multi-asset posts and `@bot` uploads **in parallel** (`Promise.all` with per-asset error isolation), preserves order, batches replies under Discord's `10 MB` / `10-file` limits, and cleans up all temporary files in `finally`.
 
 ## 3. Containerization & CI/CD
@@ -25,7 +26,7 @@
 - **CD — Railway**: Auto-deploys directly from `adhamfaraitodi/fast-gif` (`main`) via `Dockerfile`.
 
 ## 4. Verification & Sprint 3 Performance Benchmarks
-All **28/28 tests** (`bun test`) and strict typechecks (`bun run typecheck`) pass:
+All **29/29 tests** (`bun test`) and strict typechecks (`bun run typecheck`) pass:
 
 | Metric | Measured Locally | Target Budget |
 | :--- | :--- | :--- |
@@ -34,8 +35,10 @@ All **28/28 tests** (`bun test`) and strict typechecks (`bun run typecheck`) pas
 | Static `1200x1200` JPG -> `160px` 1-frame GIF | **`~60.6 ms` (`8.0 KB`)** | `< 1500 ms` (`< 50 KB`) |
 | Direct `1 MB` GIF pass-through / `15 MB` abort | `~3.9 ms` / `~8.5 ms` | `< 200 ms` |
 | Single `20s -> 8s` auto-trim (`720p` -> `160px` GIF) | `~163.7 ms` (`108.2 KB`) | `< 8000 ms` |
-| **4x Parallel** `20s -> 8s` `720p` multi-asset burst | **`~371.8 ms`** | `< 15000 ms` |
-| Peak Bun RSS (after 4x parallel) / Heap Used | `~64.4 MB` / `~8.07 MB` | `< 256 MB` (Railway Free tier safe) |
+| **4x** `20s -> 8s` `720p` burst (queued, max 2 concurrent) | **`~386 ms`** | `< 15000 ms` |
+| Peak Bun RSS (after 4x parallel) / Heap Used | `~64.4 MB` / `~8.09 MB` | `< 256 MB` |
+| FFmpeg peak RSS per process (`-threads 2`) | **`~41 MB`** (was `~93 MB` on noisy 720p) | `< 100 MB` |
+| Worst-case total RAM (Bun + 2 concurrent FFmpeg) | **`~146 MB`** (was unbounded: `~430 MB` per 4-video message) | `< 300 MB` |
 
 ## 5. Sprint Checklist
 - [x] **Sprint 1**: Core bot, FxTwitter + VxTwitter extractor, 2-pass `160px` palette GIF, direct GIF pass-through (`<= 10 MB`), Docker, GitHub Actions CI, and Railway deployment.

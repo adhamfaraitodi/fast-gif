@@ -17,6 +17,10 @@ const MAX_GIF_DURATION_SECONDS = 8;
 const MAX_GIF_WIDTH = 160;
 export const MAX_GIF_BYTES = 10 * 1024 * 1024; // 10 MB Discord attachment limit
 const TIKTOK_TIMEOUT_MS = 20_000;
+// Railway RAM guard: each ffmpeg ~50 MB with 2 decoder threads (vs ~93 MB default).
+export const FFMPEG_CONCURRENCY = 2;
+const FFMPEG_THREADS = "2";
+const FFMPEG_TIMEOUT_MS = 60_000; // kill hung ffmpeg so it can't hold a slot forever
 const USER_AGENT =
   "fast-gif-discord-bot/1.0 (+https://github.com/adhamfaraitodi/fast-gif)";
 
@@ -549,12 +553,8 @@ export async function convertToGif(
     `[s1][p]paletteuse=dither=bayer:bayer_scale=5`;
 
   // -t placed before -i trims input stream read to the first 8 seconds
-  const proc = Bun.spawn(
+  return runFfmpeg(
     [
-      "ffmpeg",
-      "-y",
-      "-v",
-      "error",
       "-t",
       String(MAX_GIF_DURATION_SECONDS),
       "-i",
@@ -563,22 +563,10 @@ export async function convertToGif(
       complexFilter,
       "-loop",
       "0",
-      outputPath,
     ],
-    { stdout: "ignore", stderr: "pipe" }
+    outputPath,
+    "ffmpeg failed"
   );
-
-  const [stderr, exitCode] = await Promise.all([
-    new Response(proc.stderr).text(),
-    proc.exited,
-  ]);
-
-  if (exitCode !== 0) {
-    await cleanupFile(outputPath);
-    throw new Error(`ffmpeg failed (${exitCode}): ${stderr.trim()}`);
-  }
-
-  return outputPath;
 }
 
 export async function convertImageToGif(
@@ -590,36 +578,11 @@ export async function convertImageToGif(
     `[s0]palettegen[p];` +
     `[s1][p]paletteuse=dither=bayer:bayer_scale=5`;
 
-  const proc = Bun.spawn(
-    [
-      "ffmpeg",
-      "-y",
-      "-v",
-      "error",
-      "-i",
-      inputUrlOrPath,
-      "-filter_complex",
-      complexFilter,
-      "-frames:v",
-      "1",
-      outputPath,
-    ],
-    { stdout: "ignore", stderr: "pipe" }
+  return runFfmpeg(
+    ["-i", inputUrlOrPath, "-filter_complex", complexFilter, "-frames:v", "1"],
+    outputPath,
+    "ffmpeg image convert failed"
   );
-
-  const [stderr, exitCode] = await Promise.all([
-    new Response(proc.stderr).text(),
-    proc.exited,
-  ]);
-
-  if (exitCode !== 0) {
-    await cleanupFile(outputPath);
-    throw new Error(
-      `ffmpeg image convert failed (${exitCode}): ${stderr.trim()}`
-    );
-  }
-
-  return outputPath;
 }
 
 export async function resizeGif(
@@ -631,36 +594,64 @@ export async function resizeGif(
     `[s0]palettegen[p];` +
     `[s1][p]paletteuse=dither=bayer:bayer_scale=5:alpha_threshold=128`;
 
-  const proc = Bun.spawn(
-    [
-      "ffmpeg",
-      "-y",
-      "-v",
-      "error",
-      "-i",
-      inputUrlOrPath,
-      "-filter_complex",
-      complexFilter,
-      "-loop",
-      "0",
-      outputPath,
-    ],
-    { stdout: "ignore", stderr: "pipe" }
+  return runFfmpeg(
+    ["-i", inputUrlOrPath, "-filter_complex", complexFilter, "-loop", "0"],
+    outputPath,
+    "ffmpeg gif resize failed"
   );
+}
 
-  const [stderr, exitCode] = await Promise.all([
-    new Response(proc.stderr).text(),
-    proc.exited,
-  ]);
+/** Runs at most `max` async tasks at once; the rest wait in FIFO order. */
+export function createLimiter(max: number) {
+  let active = 0;
+  const waiting: (() => void)[] = [];
+  return async <T>(task: () => Promise<T>): Promise<T> => {
+    if (active >= max) await new Promise<void>((r) => waiting.push(r));
+    else active++;
+    try {
+      return await task();
+    } finally {
+      const next = waiting.shift();
+      if (next) next(); // hand the slot over directly
+      else active--;
+    }
+  };
+}
 
-  if (exitCode !== 0) {
-    await cleanupFile(outputPath);
-    throw new Error(
-      `ffmpeg gif resize failed (${exitCode}): ${stderr.trim()}`
-    );
-  }
+const ffmpegSlot = createLimiter(FFMPEG_CONCURRENCY);
 
-  return outputPath;
+/** Observability for perf tests: peak concurrent ffmpeg processes & peak RSS (bytes). */
+export const ffmpegStats = { active: 0, peakActive: 0, peakRssBytes: 0 };
+
+function runFfmpeg(
+  args: string[],
+  outputPath: string,
+  errorLabel: string
+): Promise<string> {
+  return ffmpegSlot(async () => {
+    ffmpegStats.active++;
+    ffmpegStats.peakActive = Math.max(ffmpegStats.peakActive, ffmpegStats.active);
+    try {
+      const proc = Bun.spawn(
+        ["ffmpeg", "-y", "-v", "error", "-threads", FFMPEG_THREADS, ...args, outputPath],
+        { stdout: "ignore", stderr: "pipe", timeout: FFMPEG_TIMEOUT_MS }
+      );
+      const [stderr, exitCode] = await Promise.all([
+        new Response(proc.stderr).text(),
+        proc.exited,
+      ]);
+      const maxRss = Number(proc.resourceUsage()?.maxRSS ?? 0);
+      ffmpegStats.peakRssBytes = Math.max(ffmpegStats.peakRssBytes, maxRss);
+
+      if (exitCode !== 0) {
+        await cleanupFile(outputPath);
+        throw new Error(`${errorLabel} (${exitCode}): ${stderr.trim()}`);
+      }
+      return outputPath;
+    } finally {
+      ffmpegStats.active--;
+    }
+  });
 }
 
 export async function cleanupFile(filePath: string): Promise<void> {
