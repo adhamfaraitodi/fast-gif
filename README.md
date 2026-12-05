@@ -20,6 +20,24 @@ Discord bot (Bun + `discord.js` + FFmpeg) that passively converts **Twitter/X**,
 | **Sprint 3** | Multi-Platform, `@bot` Uploads, WebP & Railway Optimization | Added **TikTok** (`20s` timeout + 1x retry), **Instagram** (`/reel/`, `/p/` image & carousel posts, `?img_index=N`, `/share/`), & **Facebook** (`/share/r|v|p/`, `/reel/`, `/watch`, `fb.watch`); raised link video limit to **`25s`** (`8s` auto-trim); static image -> 1-frame `160px` GIF; **`@bot` user upload / reply** (max 4 files, `<= 4 MB` each, `<= 20s` video, **`160px` GIF + static/animated WebP downscaler**); pinned static **FFmpeg `9.0.2`** (`webp_anim`); and added global Railway RAM limiter (`max 2` FFmpeg processes, `-threads 1`). |
 | **Sprint 4** | Modular Architecture, Zero-Cache & Graceful Shutdown | Split monolithic `src/pipeline.ts` (`928` lines) into `src/media.ts`, `src/ffmpeg.ts`, `src/extractors/{ogp,twitter,tiktok,instagram,facebook,index}.ts` + thin `src/pipeline.ts` barrel; split `tests/pipeline.test.ts` (`1,344` lines) into `tests/{media,extractors,ffmpeg}.test.ts`; configured **zero-cache `discord.js`** (`Options.cacheWithLimits`); added **`SIGTERM`/`SIGINT` graceful shutdown** (`client.destroy()`) for zero-duplicate Railway rolling deploys; routed `ffprobe` through the global `max 2` limiter (`20s` timeout); and added `://` fast-exit before URL regex matching. |
 
+## Performance Benchmarks (`bun run test:perf`)
+
+Static benchmark results recorded with Bun `1.4.5` + FFmpeg `9.0.2` (`tests/performance.test.ts`):
+
+| Benchmark | Measured Result | CI Budget |
+| :--- | :--- | :--- |
+| Regex non-match (`10,000` msgs) | **`0.99 ms`** (`0.099 µs`/msg) | `< 200 ms` |
+| Multi-platform URL match (`10,000` msgs) | **`8.45 ms`** (`0.845 µs`/msg) | `< 200 ms` |
+| `processMessage` plain-chat ignore (`10,000` msgs) | **`3.08 ms`** (`0.308 µs`/msg) | `< 200 ms` |
+| Static `1200x1200` JPG -> `160px` 1-frame GIF | **`59.06 ms`** (`8.0 KB`) | `< 1500 ms` (`< 50 KB`) |
+| Direct `1 MB` GIF pass-through / `15 MB` stream abort | **`3.47 ms`** / **`8.10 ms`** | `< 200 ms` |
+| `ffprobe` fallback (`20s` `720p` HTTP stream) | **`55.28 ms`** | `< 3000 ms` |
+| Single `20s -> 8s` auto-trim (`720p@30fps` -> `160px` GIF) | **`183.68 ms`** (`108.2 KB`) | `< 8000 ms` (`< 10 MB`) |
+| **4x Parallel Burst** `20s -> 8s` `720p` (FIFO max `2` procs) | **`396.48 ms`** | `< 15000 ms` |
+| Bun Peak RSS / Heap Used / Post-GC Heap Delta | **`66.3 MB`** / **`9.40 MB`** / **`+0.76 MB`** | `< 256 MB` / `< 64 MB` / `< 5 MB` |
+| FFmpeg Peak RSS per process (`-threads 1`, max `2` active) | **`37.6 MB`** (Win) · **`~98 MB`** (static Linux) | `< 130 MB` |
+| Worst-case total RAM (Bun + `2x` concurrent FFmpeg) | **`141.5 MB`** (Win) · **`~260 MB`** (static Linux) | `< 340 MB` |
+
 ## Project Structure
 
 ```text
