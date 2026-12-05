@@ -1,10 +1,10 @@
 # fast-gif
 
-Discord bot (Bun + `discord.js` + FFmpeg) that passively converts **Twitter/X**, **TikTok**, **Instagram (Posts & Reels)**, & **Facebook (Reels, Videos & Share Posts)** links — plus **user-uploaded media when tagging `@bot`** — into Favorite-able max `160px` `.gif` attachments:
+Discord bot (Bun + `discord.js` + FFmpeg) that passively converts **Twitter/X** (`x.com`, `twitter.com`, `fxtwitter.com`, `fixupx.com`, `vxtwitter.com`, `fixvx.com`), **TikTok**, **Instagram (Posts & Reels)**, & **Facebook (Reels, Videos & Share Posts)** links — plus **user-uploaded media when tagging `@bot`** — into Favorite-able max `160px` `.gif` attachments:
 
 - **Twitter GIF Pass-Through (`<= 10 MB`)**: Downloads `.gif` assets directly with size & `GIF8` magic-header validation only (zero FFmpeg processing), falling back to MP4 conversion if needed.
 - **Link Videos (`<= 25s` input, auto-trimmed to first `8s`)**: Accepts Twitter/X, TikTok, Instagram, & Facebook videos/Reels up to `25` seconds (with `20s` timeout + 1x retry on TikTok, multi-tier InstaFix fallback on Instagram, and Facebed + `fb.watch` resolution on Facebook), auto-trims to the first `8` seconds, and encodes to a crisp max `160px`, `10 FPS` 2-pass custom-palette `.gif`.
-- **Static Images -> 1-Frame GIF**: Converts static Twitter/X photos, TikTok photo-carousel slides, Instagram `/p/` image/carousel posts (`?img_index=N`, `/share/p/`), and Facebook `/share/p/` photo posts into compact (`~8–18 KB`) max `160px` 1-frame `.gif` files so Discord renders the ⭐ **Add to Favorites** button (free sticker behavior).
+- **Static Images -> 1-Frame GIF & Mixed-Media X/Twitter Posts**: Converts static Twitter/X photos, TikTok photo-carousel slides, Instagram `/p/` image/carousel posts (`?img_index=N`, `/share/p/`), and Facebook `/share/p/` photo posts into compact (`~8–18 KB`) max `160px` 1-frame `.gif` files so Discord renders the ⭐ **Add to Favorites** button (free sticker behavior). Mixed X/Twitter posts containing **both images and videos/GIFs** (inside a single tweet or across a main tweet + quote tweet, including `fxtwitter`/`fixupx`/`vxtwitter`/`fixvx` links) convert **all** eligible media items together without duplicating per-slide URLs.
 - **User Media Upload (`@bot` mention, max 4 attachments, `<= 4 MB` each)**: Upload images, GIFs, WebPs, or videos with `@bot` (or reply to an existing media message with `@bot`) to convert up to **4 media attachments** concurrently:
   - **Images** -> 1-frame `160px` GIF.
   - **GIFs & WebP (static or animated, e.g. saved Discord emoji)** -> downscaled to max `160px` GIF (preserving animation & transparency).
@@ -18,7 +18,7 @@ Discord bot (Bun + `discord.js` + FFmpeg) that passively converts **Twitter/X**,
 | **Sprint 1** | Core Bot & Twitter/X MVP | Passive `x.com` / `twitter.com` listener, FxTwitter + VxTwitter fallback, `<= 15s` video -> `160px` `10 FPS` 2-pass custom-palette GIF, direct Twitter `.gif` pass-through (`<= 10 MB`), Dockerfile, GitHub Actions CI (`actions/checkout@v5`), and Railway CD. |
 | **Sprint 2** | Auto-Trim & Multi-Asset | Raised video acceptance to `20s` with `7s` stream auto-trim (`-t` before `-i`), parallel multi-asset tweet & quote-tweet processing, and `<= 10 MB` / `<= 10-file` Discord reply batching. |
 | **Sprint 3** | Multi-Platform, `@bot` Uploads, WebP & Railway Optimization | Added **TikTok** (`20s` timeout + 1x retry), **Instagram** (`/reel/`, `/p/` image & carousel posts, `?img_index=N`, `/share/`), & **Facebook** (`/share/r|v|p/`, `/reel/`, `/watch`, `fb.watch`); raised link video limit to **`25s`** (`8s` auto-trim); static image -> 1-frame `160px` GIF; **`@bot` user upload / reply** (max 4 files, `<= 4 MB` each, `<= 20s` video, **`160px` GIF + static/animated WebP downscaler**); pinned static **FFmpeg `9.0.2`** (`webp_anim`); and added global Railway RAM limiter (`max 2` FFmpeg processes, `-threads 1`). |
-| **Sprint 4** | Modular Architecture, Zero-Cache & Graceful Shutdown | Split monolithic `src/pipeline.ts` (`928` lines) into `src/media.ts`, `src/ffmpeg.ts`, `src/extractors/{ogp,twitter,tiktok,instagram,facebook,index}.ts` + thin `src/pipeline.ts` barrel; split `tests/pipeline.test.ts` (`1,344` lines) into `tests/{media,extractors,ffmpeg}.test.ts`; configured **zero-cache `discord.js`** (`Options.cacheWithLimits`); added **`SIGTERM`/`SIGINT` graceful shutdown** (`client.destroy()`) for zero-duplicate Railway rolling deploys; routed `ffprobe` through the global `max 2` limiter (`20s` timeout); and added `://` fast-exit before URL regex matching. |
+| **Sprint 4** | Modular Architecture, Mixed X/Twitter Media, Zero-Cache & Graceful Shutdown | Split monolithic `src/pipeline.ts` (`928` lines) into `src/media.ts`, `src/ffmpeg.ts`, `src/extractors/{ogp,twitter,tiktok,instagram,facebook,index}.ts` + thin `src/pipeline.ts` barrel; split `tests/pipeline.test.ts` (`1,344` lines) into `tests/{media,extractors,ffmpeg}.test.ts`; enabled full **X/Twitter mixed image + video** extraction across single tweets, **main + quote tweets** (FxTwitter + VxTwitter `qrt`/`qrtURL`), `transcode_url`/`formats` fallbacks, embed-fixer domains (`fxtwitter`, `fixupx`, `vxtwitter`, `fixvx`), and per-tweet URL deduplication; configured **zero-cache `discord.js`** (`Options.cacheWithLimits`); added **`SIGTERM`/`SIGINT` graceful shutdown** (`client.destroy()`); routed `ffprobe` through the global `max 2` limiter (`20s` timeout); and added `://` fast-exit before URL regex matching. |
 
 ## Performance Benchmarks (`bun run test:perf`)
 
@@ -43,13 +43,13 @@ Static benchmark results recorded with Bun `1.4.5` + FFmpeg `9.0.2` (`tests/perf
 ```text
 src/
 ├── bot.ts                  # Zero-cache Discord client, SIGTERM handler, @bot trigger & batching
-├── media.ts                # Constants, types, URL regex, duration & upload validators
+├── media.ts                # Constants, types, URL regex, tweet ID dedup, duration & upload validators
 ├── ffmpeg.ts               # Global FIFO concurrency limiter, FFmpeg/ffprobe & GIF downloader
 ├── pipeline.ts             # Public barrel re-exporting media, ffmpeg & extractors
 └── extractors/
     ├── index.ts            # Unified fetchMediaFromUrl host router
     ├── ogp.ts              # Shared OGP <meta> & HTTP redirect helpers (Instagram/Facebook)
-    ├── twitter.ts          # FxTwitter + VxTwitter extractor
+    ├── twitter.ts          # FxTwitter + VxTwitter mixed-media & quote-tweet extractor
     ├── tiktok.ts           # TikWM extractor (20s timeout + 1x rate-limit retry)
     ├── instagram.ts        # Instagram Reels, /p/ carousels & /share/ resolver
     └── facebook.ts         # Facebook Reels, Videos, /share/ & fb.watch resolver

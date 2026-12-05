@@ -10,6 +10,7 @@ import {
   convertToGif,
   downloadDirectGif,
   extractSupportedUrls,
+  extractTwitterStatusId,
   extractUploadedMedia,
   fetchMediaFromUrl,
   type fetchTwitterMedia,
@@ -208,7 +209,13 @@ export async function processMessage(
   const resolveMedia =
     deps.fetchMediaFromUrl ?? deps.fetchTwitterMedia ?? fetchMediaFromUrl;
 
+  const seenTweetIds = new Set<string>();
   for (const url of urls) {
+    const tweetId = extractTwitterStatusId(url);
+    if (tweetId) {
+      if (seenTweetIds.has(tweetId)) continue;
+      seenTweetIds.add(tweetId);
+    }
     try {
       const mediaList = await resolveMedia(url);
       if (mediaList.length === 0) continue;

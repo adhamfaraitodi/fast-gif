@@ -435,6 +435,64 @@ describe("Bot Message Handler (Twitter/X & TikTok + @bot User Uploads)", () => {
     expect(existsSync(imgGif)).toBe(false);
   });
 
+  test("processes both image and video from a mixed X/Twitter post and deduplicates same-tweet slide URLs", async () => {
+    const gifPhoto = join(tmpdir(), `fast-gif-xmix-photo-${process.pid}.gif`);
+    const gifVideo = join(tmpdir(), `fast-gif-xmix-video-${process.pid}.gif`);
+    await writeFile(gifPhoto, "GIF89a_PHOTO");
+    await writeFile(gifVideo, "GIF89a_VIDEO");
+
+    let fetchCalls = 0;
+    const imageInputs: string[] = [];
+    const videoInputs: string[] = [];
+    const replies: string[][] = [];
+
+    await processMessage(
+      {
+        author: { bot: false },
+        content:
+          "cek dua media ini https://fxtwitter.com/u/status/888/photo/1 dan https://x.com/u/status/888/video/2",
+        reply: async (opts) => {
+          replies.push(opts.files);
+        },
+      },
+      {
+        fetchMediaFromUrl: async () => {
+          fetchCalls++;
+          return [
+            {
+              url: "https://pbs.twimg.com/media/mixed888.jpg?name=orig",
+              isGif: false,
+              isImage: true,
+            },
+            {
+              url: "https://video.twimg.com/ext_tw_video/888/pu/vid/720x1280/mixed888.mp4",
+              duration: 14.2,
+              isGif: false,
+              isImage: false,
+            },
+          ];
+        },
+        convertImageToGif: async (url) => {
+          imageInputs.push(url);
+          return gifPhoto;
+        },
+        convertToGif: async (url) => {
+          videoInputs.push(url);
+          return gifVideo;
+        },
+      }
+    );
+
+    expect(fetchCalls).toBe(1);
+    expect(imageInputs).toEqual(["https://pbs.twimg.com/media/mixed888.jpg?name=orig"]);
+    expect(videoInputs).toEqual([
+      "https://video.twimg.com/ext_tw_video/888/pu/vid/720x1280/mixed888.mp4",
+    ]);
+    expect(replies).toEqual([[gifPhoto, gifVideo]]);
+    expect(existsSync(gifPhoto)).toBe(false);
+    expect(existsSync(gifVideo)).toBe(false);
+  });
+
   test("downloads Twitter GIFs directly without ffprobe/ffmpeg, skips oversized GIFs, and falls back to MP4 if unavailable", async () => {
     const directGif = join(tmpdir(), `fast-gif-direct-${process.pid}.gif`);
     const fallbackGif = join(tmpdir(), `fast-gif-fallback-${process.pid}.gif`);

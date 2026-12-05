@@ -1,8 +1,13 @@
+export const TWITTER_HOST_REGEX =
+  /(?:^|\.)(?:x|twitter|fxtwitter|vxtwitter|fixupx|fixvx)\.com$/i;
+
 const TWITTER_URL_REGEX =
-  /https?:\/\/(?:www\.|mobile\.)?(?:x|twitter)\.com\/[^\s<>)"'|]+/gi;
+  /https?:\/\/(?:[a-z0-9-]+\.)?(?:x|twitter|fxtwitter|vxtwitter|fixupx|fixvx)\.com\/[^\s<>)"'|]+/gi;
 
 const SUPPORTED_URL_REGEX =
-  /https?:\/\/(?:(?:www\.|mobile\.)?(?:x|twitter)\.com\/|(?:(?:www|vm|vt|m)\.)?tiktok\.com\/|(?:www\.|m\.)?instagram\.com\/(?:(?:share\/)?(?:reels?|p)\/|[A-Za-z0-9._]+\/(?:reels?|p)\/)|(?:(?:www|m|web)\.)?facebook\.com\/(?:share\/|reels?\/|watch(?:\/|\?)|photo(?:\.php|\/|\?)|[A-Za-z0-9._-]+\/(?:videos|posts)\/)|fb\.watch\/)[^\s<>)"'|]+/gi;
+  /https?:\/\/(?:(?:[a-z0-9-]+\.)?(?:x|twitter|fxtwitter|vxtwitter|fixupx|fixvx)\.com\/|(?:(?:www|vm|vt|m)\.)?tiktok\.com\/|(?:www\.|m\.)?instagram\.com\/(?:(?:share\/)?(?:reels?|p)\/|[A-Za-z0-9._]+\/(?:reels?|p)\/)|(?:(?:www|m|web)\.)?facebook\.com\/(?:share\/|reels?\/|watch(?:\/|\?)|photo(?:\.php|\/|\?)|[A-Za-z0-9._-]+\/(?:videos|posts)\/)|fb\.watch\/)[^\s<>)"'|]+/gi;
+
+const TWITTER_STATUS_PATH_REGEX = /\/status(?:es)?\/(\d+)/i;
 
 export const MAX_INPUT_DURATION_SECONDS = 25;
 export const MAX_UPLOAD_DURATION_SECONDS = 20;
@@ -80,6 +85,16 @@ export function extractTwitterUrls(text: string): string[] {
 
 export function extractSupportedUrls(text: string): string[] {
   return extractUrlsByRegex(text, SUPPORTED_URL_REGEX);
+}
+
+export function extractTwitterStatusId(rawUrl: string): string | null {
+  try {
+    const parsed = new URL(rawUrl);
+    if (!TWITTER_HOST_REGEX.test(parsed.hostname)) return null;
+    return parsed.pathname.match(TWITTER_STATUS_PATH_REGEX)?.[1] ?? null;
+  } catch {
+    return null;
+  }
 }
 
 export function isValidDuration(

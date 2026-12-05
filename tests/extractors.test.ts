@@ -9,7 +9,7 @@ import {
 } from "../src/extractors";
 
 describe("FxTwitter + VxTwitter Multi-Asset Extractor (Video, GIF & Static Image)", () => {
-  test("extracts videos, GIFs, and static photos (deduplicated), quoted tweets, and VxTwitter fallback", async () => {
+  test("extracts mixed image + video posts, combines main + quoted tweet media, handles transcode_url/formats, and falls back to VxTwitter + qrtURL", async () => {
     let vxCalls = 0;
 
     const fxServer = Bun.serve({
@@ -116,6 +116,38 @@ describe("FxTwitter + VxTwitter Multi-Asset Extractor (Video, GIF & Static Image
             },
           });
         }
+        if (pathname === "/i/status/106") {
+          // Mixed photo + video without media.all or explicit item types, plus transcoded GIF & formats fallback
+          return Response.json({
+            code: 200,
+            tweet: {
+              media: {
+                photos: [{ url: "https://pbs.twimg.com/media/mix_photo.jpg?name=orig" }],
+                videos: [
+                  {
+                    url: "",
+                    duration: 9.5,
+                    formats: [
+                      {
+                        url: "https://video.twimg.com/ext_tw_video/106/pu/pl/hevc.m3u8",
+                        container: "m3u8",
+                      },
+                      {
+                        url: "https://video.twimg.com/ext_tw_video/106/pu/vid/720x1280/mix_vid.mp4",
+                        container: "mp4",
+                      },
+                    ],
+                  },
+                  {
+                    type: "gif",
+                    url: "https://pbs.twimg.com/tweet_video_thumb/TransGif99.jpg",
+                    transcode_url: "https://gif.fxtwitter.com/tweet_video/TransGif99.gif",
+                  },
+                ],
+              },
+            },
+          });
+        }
         return new Response("Upstream error", { status: 502 });
       },
     });
@@ -142,6 +174,26 @@ describe("FxTwitter + VxTwitter Multi-Asset Extractor (Video, GIF & Static Image
             ],
           });
         }
+        if (pathname === "/i/status/202") {
+          return Response.json({
+            media_extended: [
+              { type: "image", url: "https://pbs.twimg.com/media/main202.jpg" },
+            ],
+            qrt: null,
+            qrtURL: "https://twitter.com/other/status/203",
+          });
+        }
+        if (pathname === "/i/status/203") {
+          return Response.json({
+            media_extended: [
+              {
+                type: "video",
+                url: "https://video.twimg.com/ext/quoted203.mp4",
+                duration_millis: 11000,
+              },
+            ],
+          });
+        }
         return Response.json({}, { status: 404 });
       },
     });
@@ -153,6 +205,7 @@ describe("FxTwitter + VxTwitter Multi-Asset Extractor (Video, GIF & Static Image
         gifBaseUrl: "https://gif.fxtwitter.com",
       };
 
+      // Main tweet video + Quoted tweet photo -> BOTH returned in order!
       expect(
         await fetchTwitterMedia("https://x.com/u/statuses/101?s=20", endpoints)
       ).toEqual([
@@ -161,6 +214,13 @@ describe("FxTwitter + VxTwitter Multi-Asset Extractor (Video, GIF & Static Image
           duration: 22.5,
           isGif: false,
           isImage: false,
+          gifUrl: undefined,
+        },
+        {
+          url: "https://pbs.twimg.com/q.jpg",
+          duration: undefined,
+          isGif: false,
+          isImage: true,
           gifUrl: undefined,
         },
       ]);
@@ -179,7 +239,7 @@ describe("FxTwitter + VxTwitter Multi-Asset Extractor (Video, GIF & Static Image
       expect(vxCalls).toBe(0);
 
       expect(
-        await fetchTwitterMedia("https://x.com/u/status/103", endpoints)
+        await fetchTwitterMedia("https://fxtwitter.com/u/status/103/photo/2", endpoints)
       ).toEqual([
         {
           url: "https://video.twimg.com/ext/multi1.mp4",
@@ -220,6 +280,33 @@ describe("FxTwitter + VxTwitter Multi-Asset Extractor (Video, GIF & Static Image
         await fetchTwitterMedia("https://x.com/u/status/105", endpoints)
       ).toEqual([]);
 
+      // Mixed photo + formats-fallback video + transcode_url GIF
+      expect(
+        await fetchTwitterMedia("https://fixupx.com/u/status/106", endpoints)
+      ).toEqual([
+        {
+          url: "https://video.twimg.com/ext_tw_video/106/pu/vid/720x1280/mix_vid.mp4",
+          duration: 9.5,
+          isGif: false,
+          isImage: false,
+          gifUrl: undefined,
+        },
+        {
+          url: "https://video.twimg.com/tweet_video/TransGif99.mp4",
+          duration: undefined,
+          isGif: true,
+          isImage: false,
+          gifUrl: "https://gif.fxtwitter.com/tweet_video/TransGif99.gif",
+        },
+        {
+          url: "https://pbs.twimg.com/media/mix_photo.jpg?name=orig",
+          duration: undefined,
+          isGif: false,
+          isImage: true,
+          gifUrl: undefined,
+        },
+      ]);
+
       expect(
         await fetchTwitterMedia("https://twitter.com/u/status/201", endpoints)
       ).toEqual([
@@ -246,6 +333,33 @@ describe("FxTwitter + VxTwitter Multi-Asset Extractor (Video, GIF & Static Image
         },
       ]);
       expect(vxCalls).toBe(1);
+
+      // VxTwitter fallback combining main photo + quoted video via qrtURL
+      expect(
+        await fetchTwitterMedia("https://vxtwitter.com/u/status/202", endpoints)
+      ).toEqual([
+        {
+          url: "https://pbs.twimg.com/media/main202.jpg",
+          duration: undefined,
+          isGif: false,
+          isImage: true,
+          gifUrl: undefined,
+        },
+        {
+          url: "https://video.twimg.com/ext/quoted203.mp4",
+          duration: 11.0,
+          isGif: false,
+          isImage: false,
+          gifUrl: undefined,
+        },
+      ]);
+      expect(vxCalls).toBe(3);
+
+      // Embed-fixer domains route through fetchMediaFromUrl to Twitter extractor
+      expect(await fetchMediaFromUrl("https://fxtwitter.com/elonmusk")).toEqual([]);
+      expect(await fetchMediaFromUrl("https://fixupx.com/elonmusk")).toEqual([]);
+      expect(await fetchMediaFromUrl("https://vxtwitter.com/elonmusk")).toEqual([]);
+      expect(await fetchMediaFromUrl("https://fixvx.com/elonmusk")).toEqual([]);
     } finally {
       fxServer.stop(true);
       vxServer.stop(true);
