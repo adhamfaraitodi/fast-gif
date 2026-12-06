@@ -1,4 +1,4 @@
-# Project Progress Summary (`fast-gif`) — Sprint 1, Sprint 2, Sprint 3, Sprint 4 & Sprint 5 Complete
+# Project Progress Summary (`fast-gif`) — Sprint 1, Sprint 2, Sprint 3, Sprint 4 & Sprint 55 Complete
 
 ## 1. Environment & Stack Setup
 - **Runtime**: **Bun `1.4.5`** + TypeScript (`package.json`, `tsconfig.json`, `bun.lock`).
@@ -20,6 +20,7 @@
   - `index.ts`: Unified `fetchMediaFromUrl` host router.
 - `src/pipeline.ts`: Thin 3-line public barrel re-exporting `./media`, `./ffmpeg`, and `./extractors`.
 - `src/bot.ts` & `index.ts`: Zero-cache `discord.js` client (`Options.cacheWithLimits`: `MessageManager: 0`, `UserManager`/`GuildMemberManager` keeping only `client.user`), idempotent `SIGTERM`/`SIGINT` graceful shutdown (`registerGracefulShutdown` -> `client.destroy()` + health server stop), per-tweet status ID deduplication (`seenTweetIds`), custom GIF `{ attachment, name }` formatting (`formatReplyFiles`), zero-FFmpeg bot-reply stream rename, parallel per-asset conversion, `<= 10 MB` / `<= 10-file` reply batching, and deterministic temp-file cleanup.
+- `src/bot.ts` & `index.ts`: Zero-cache `discord.js` client (`Options.cacheWithLimits`: `MessageManager: 0`, `UserManager`/`GuildMemberManager` keeping only `client.user`), idempotent `SIGTERM`/`SIGINT` graceful shutdown (`registerGracefulShutdown` -> `client.destroy()` + health server stop), per-tweet status ID deduplication (`seenTweetIds`), custom GIF `{ attachment, name }` formatting (`formatReplyFiles`), zero-FFmpeg bot-reply stream rename, parallel per-asset conversion, `<= 10 MB` / `<= 10-file` reply batching, and deterministic temp-file cleanup.
 - `tests/`: Domain-aligned test suites (`media.test.ts`, `extractors.test.ts`, `ffmpeg.test.ts`, `bot.test.ts`, `performance.test.ts`).
 
 ## 3. Containerization & CI/CD
@@ -27,20 +28,23 @@
 - **CI — GitHub Actions (`.github/workflows/ci-cd.yml`)**: Uses `actions/checkout@v5` (Node 24 native), installs the same static FFmpeg `9.0.2`, runs `bun run typecheck`, `bun test`, and `docker build .` on pushes/PRs to `main`.
 - **CD — Railway**: Auto-deploys directly from `adhamfaraitodi/fast-gif` (`main`) via `Dockerfile`.
 
-## 4. Verification & Performance Benchmarks
-All **41/41 tests** (`268` assertions across 5 test files) and strict typechecks (`bun run typecheck`) pass:
+## 4. Verification, Coverage & Performance Benchmarks
+All **4141/4141 tests** (`268284` assertions across 5 test files, **`96.67%` function / `97.49%` line coverage** via `bun run test:coverage`) and strict typechecks (`bun run typecheck`) pass:
 
 | Metric | Measured Locally | Target Budget |
 | :--- | :--- | :--- |
-| Plain chat ignore (`10,000` msgs, `://` fast-exit) | `~1.0 – 1.5 ms` (`~0.10 – 0.15 µs`/msg) | `< 200 ms` |
-| Regex X + TikTok + IG + FB match (`10,000` msgs) | `~8.4 – 10.1 ms` (`~0.84 – 1.01 µs`/msg) | `< 200 ms` |
-| Static `1200x1200` JPG -> `160px` 1-frame GIF | **`~60 ms` (`8.0 KB`)** | `< 1500 ms` (`< 50 KB`) |
-| Direct `1 MB` GIF pass-through / `15 MB` abort | `~3.5 – 4.1 ms` / `~8.1 – 12.8 ms` | `< 200 ms` |
-| Single `20s -> 8s` auto-trim (`720p` -> `160px` GIF) | `~184 – 197 ms` (`108.2 KB`) | `< 8000 ms` |
-| **4x** `20s -> 8s` `720p` burst (queued, max 2 concurrent) | **`~396 – 457 ms`** | `< 15000 ms` |
-| Peak Bun RSS (after 4x parallel) / Heap Used | `~66 – 69 MB` / `~8.4 – 9.4 MB` | `< 256 MB` |
-| `ffmpeg` / `ffprobe` peak RSS per process (`-threads 1`) | **`~38 MB`** Win / **`~98 MB`** static Linux | `< 130 MB` |
-| Worst-case total RAM (Bun + 2 concurrent media procs) | **`~143 MB`** Win / **`~260 MB`** static Linux | `< 340 MB` |
+| Plain chat ignore (`10,000` msgs, `://` fast-exit) | `2.54 ms` (`0.254 µs`/msg) | `< 200 ms` |
+| Multi-platform URL match (`10,000` msgs) | `15.22 ms` (`1.522 µs`/msg) | `< 200 ms` |
+| Custom GIF `-rn` name parse (`10,000` msgs) | `6.35 ms` (`0.635 µs`/msg) | `< 200 ms` |
+| Static `1200x1200` JPG -> `160px` 1-frame GIF | **`61.25 ms` (`8.0 KB`)** | `< 1500 ms` (`< 50 KB`) |
+| Uploaded `320x320` GIF -> `160px` downscale | **`58.16 ms` (`21.3 KB`)** | `< 1500 ms` (`< 100 KB`) |
+| Direct `1 MB` GIF pass-through / `15 MB` abort | `3.99 ms` / `9.39 ms` | `< 200 ms` |
+| Post-GIF reply `@bot <name>` stream rename (`150 KB`) | **`1.77 ms`** (zero FFmpeg) | `< 200 ms` |
+| Single `20s -> 8s` auto-trim (`720p` -> `160px` GIF) | `195.80 ms` (`108.2 KB`) | `< 8000 ms` |
+| **4x** `20s -> 8s` `720p` burst (queued, max 2 concurrent) | **`425.85 ms`** | `< 15000 ms` |
+| Peak Bun RSS (after 4x parallel) / Heap Used | `70.4 MB` / `9.10 MB` | `< 256 MB` |
+| `ffmpeg` / `ffprobe` peak RSS per process (`-threads 1`) | **`37.6 MB`** Win / **`~98 MB`** static Linux | `< 130 MB` |
+| Worst-case total RAM (Bun + 2 concurrent media procs) | **`145.7 MB`** Win / **`~260 MB`** static Linux | `< 340 MB` |
 
 ## 5. Sprint Checklist
 - [x] **Sprint 1**: Core bot, FxTwitter + VxTwitter extractor, 2-pass `160px` palette GIF, direct GIF pass-through (`<= 10 MB`), Docker, GitHub Actions CI, and Railway deployment.

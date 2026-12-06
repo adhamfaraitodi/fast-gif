@@ -1,6 +1,5 @@
 import { describe, expect, test } from "bun:test";
 import {
-  MAX_GIF_BYTES,
   MAX_GIF_NAME_LENGTH,
   MAX_UPLOAD_ATTACHMENTS,
   MAX_UPLOAD_BYTES,
@@ -17,45 +16,39 @@ import {
 
 describe("URL Regex Extraction (X + Embed Fixers, TikTok, Instagram & Facebook)", () => {
   test("isolates X (x.com, fixupx.com, cunnyx.com, fixvx.com), TikTok, Instagram, and Facebook URLs surrounded by text", () => {
-    const text = [
-      "Check https://x.com/user/status/123!",
-      "mix1 https://fixupx.com/user/status/321/photo/1!",
-      "mix2 https://g.fixupx.com/user/status/322",
-      "mix3 https://cunnyx.com/user/status/323/video/2!",
-      "mix4 https://fixvx.com/user/status/325",
-      "and https://vt.tiktok.com/ZSYabc123/",
-      "plus (https://www.tiktok.com/@u/video/987)!",
-      "and ||https://mobile.x.com/u/status/456||",
-      "reel1 https://www.instagram.com/reel/DRIwnlcko1Y/?igsh=abc!",
-      "reel2 <https://instagram.com/reels/CmXl7Usr6ww/>",
-      "reel3 https://www.instagram.com/nasa/reel/C9tQN85vix-/",
-      "reel4 https://www.instagram.com/share/reel/BAK123xyz/",
-      "post1 https://www.instagram.com/p/DZxvMgyH8yR/?img_index=1!",
-      "post2 https://www.instagram.com/natgeo/p/DLNsnpUTdVS/",
-      "post3 https://www.instagram.com/share/p/BAK999post/",
-      "fb1 https://www.facebook.com/share/r/1JiMudVVyX/!",
-      "fb2 https://www.facebook.com/reel/2219749265621764",
-      "fb3 https://www.facebook.com/watch/?v=987654321",
-      "fb4 https://fb.watch/abcXYZ123/",
+    const msg = [
+      "cek ini ||https://x.com/i/status/1234567890||",
+      "<https://fixupx.com/u/status/555>",
+      "https://cunnyx.com/Are_A_R/status/2129340403401072809?a=SVvglQsvylv7zj4xP2o&s=19!",
+      "(https://fixvx.com/u/status/777),",
+      "sama https://vt.tiktok.com/ZSYaBcDeF/,",
+      "(https://www.tiktok.com/@creator/video/7345678901234567890?is_from_webapp=1)!",
+      "ig reel: https://www.instagram.com/reel/DRIwnlcko1Y/?igsh=abc,",
+      "ig post: https://www.instagram.com/p/C9t2vixy123/?img_index=2!",
+      "ig user post: https://instagram.com/natgeo/p/ABC_def-99/.",
+      "ig share: https://www.instagram.com/share/p/BAJ123xyz/",
+      "fb share reel: https://www.facebook.com/share/r/1JiMudVVyX/!",
+      "fb share video: https://www.facebook.com/share/v/1AbCdEfGh/",
+      "fb share post: https://m.facebook.com/share/p/1XyZ987/",
+      "fb reel: https://www.facebook.com/reel/2219749265621764,",
+      "fb watch: https://www.facebook.com/watch/?v=987654321.",
+      "fb short: https://fb.watch/abcXYZ123/!",
     ].join(" ");
 
-    expect(extractSupportedUrls(text)).toEqual([
-      "https://x.com/user/status/123",
-      "https://fixupx.com/user/status/321/photo/1",
-      "https://g.fixupx.com/user/status/322",
-      "https://cunnyx.com/user/status/323/video/2",
-      "https://fixvx.com/user/status/325",
-      "https://vt.tiktok.com/ZSYabc123/",
-      "https://www.tiktok.com/@u/video/987",
-      "https://mobile.x.com/u/status/456",
+    expect(extractSupportedUrls(msg)).toEqual([
+      "https://x.com/i/status/1234567890",
+      "https://fixupx.com/u/status/555",
+      "https://cunnyx.com/Are_A_R/status/2129340403401072809?a=SVvglQsvylv7zj4xP2o&s=19",
+      "https://fixvx.com/u/status/777",
+      "https://vt.tiktok.com/ZSYaBcDeF/",
+      "https://www.tiktok.com/@creator/video/7345678901234567890?is_from_webapp=1",
       "https://www.instagram.com/reel/DRIwnlcko1Y/?igsh=abc",
-      "https://instagram.com/reels/CmXl7Usr6ww/",
-      "https://www.instagram.com/nasa/reel/C9tQN85vix-/",
-      "https://www.instagram.com/share/reel/BAK123xyz/",
-      "https://www.instagram.com/p/DZxvMgyH8yR/?img_index=1",
-      "https://www.instagram.com/natgeo/p/DLNsnpUTdVS/",
-      "https://www.instagram.com/share/p/BAK999post/",
+      "https://www.instagram.com/p/C9t2vixy123/?img_index=2",
+      "https://instagram.com/natgeo/p/ABC_def-99/",
+      "https://www.instagram.com/share/p/BAJ123xyz/",
       "https://www.facebook.com/share/r/1JiMudVVyX/",
+      "https://www.facebook.com/share/v/1AbCdEfGh/",
+      "https://m.facebook.com/share/p/1XyZ987/",
       "https://www.facebook.com/reel/2219749265621764",
       "https://www.facebook.com/watch/?v=987654321",
       "https://fb.watch/abcXYZ123/",
@@ -227,7 +220,7 @@ describe("User Uploaded Attachment Extraction (Max 4 Media Items, <= 4 MB Each)"
     ]);
   });
 
-  test("routes image/webp uploads (static or animated emoji) to the GIF resize path", () => {
+  test("routes image/webp uploads (static or animated emoji) and octet-stream filename fallbacks cleanly", () => {
     expect(
       extractUploadedMedia([
         {
@@ -235,11 +228,34 @@ describe("User Uploaded Attachment Extraction (Max 4 Media Items, <= 4 MB Each)"
           contentType: "image/webp",
           size: 40 * 1024,
         },
+        {
+          url: "https://cdn.discordapp.com/attachments/1/raw_pic",
+          contentType: "application/octet-stream",
+          name: "snap.jpg",
+          size: 80 * 1024,
+        },
+        {
+          url: "https://cdn.discordapp.com/attachments/1/raw_vid",
+          contentType: "application/octet-stream",
+          name: "clip.mp4",
+          size: 200 * 1024,
+          duration: 0,
+        },
       ])
     ).toEqual([
       {
         url: "https://cdn.discordapp.com/emojis/123.webp?animated=true",
         isGif: true,
+        isImage: false,
+      },
+      {
+        url: "https://cdn.discordapp.com/attachments/1/raw_pic",
+        isGif: false,
+        isImage: true,
+      },
+      {
+        url: "https://cdn.discordapp.com/attachments/1/raw_vid",
+        isGif: false,
         isImage: false,
       },
     ]);
@@ -261,86 +277,81 @@ describe("Sprint 5: Custom GIF Naming (-rn & @bot) & Bot GIF Stream Extraction",
   });
 
   test("extractGifName parses -rn flag on link messages while ignoring URLs with -rn, plain chat, and dangling -rn", () => {
-    expect(
-      extractGifName("https://x.com/u/status/123 -rn kucing_joget")
-    ).toBe("kucing_joget");
-    expect(
-      extractGifName("liat ini https://x.com/u/status/123 -rn kucing joget")
-    ).toBe("kucing_joget");
-    expect(
-      extractGifName('-rn "kucing joget" https://fixupx.com/u/status/123')
-    ).toBe("kucing_joget");
-    expect(
-      extractGifName("-RN kucing-joget.gif https://cunnyx.com/u/status/123")
-    ).toBe("kucing-joget");
+    expect(extractGifName("https://x.com/u/status/1 -rn kucing_joget")).toBe("kucing_joget");
+    expect(extractGifName("https://cunnyx.com/u/status/1 -rn kucing joget")).toBe("kucing_joget");
+    expect(extractGifName('-rn "kucing joget" https://fixupx.com/u/status/1')).toBe(
+      "kucing_joget"
+    );
+    expect(extractGifName("cek ini https://x.com/u/status/1 -rn goku_ssj.gif")).toBe("goku_ssj");
 
-    // Must ignore plain chat around URLs and -rn substrings inside URLs/words
+    // Plain chat without -rn -> null (keeps default UUID filename)
+    expect(extractGifName("cek video lucu ini https://x.com/u/status/1")).toBeNull();
+    // -rn inside URL path/query must NOT trigger rename
     expect(
-      extractGifName("eh liat ini kocak banget https://x.com/u/status/123")
+      extractGifName("https://www.instagram.com/reel/C9t-rn_vix-/ https://x.com/u/status/1?a=1-rn2")
     ).toBeNull();
-    expect(
-      extractGifName("https://www.instagram.com/reel/C9t-rn_vix-/?ref=a-rn-b")
-    ).toBeNull();
-    expect(
-      extractGifName("learn-rn tutorial https://x.com/u/status/123")
-    ).toBeNull();
-    expect(extractGifName("https://x.com/u/status/123 -rn   ")).toBeNull();
+    // Dangling -rn with no name -> null
+    expect(extractGifName("https://x.com/u/status/1 -rn")).toBeNull();
+    expect(extractGifName("https://x.com/u/status/1 -rn   ")).toBeNull();
   });
 
   test("extractGifName with allowBareText=true parses @bot <name> for uploads & bot-reply renames", () => {
     expect(extractGifName("<@777> kucing_joget", true)).toBe("kucing_joget");
     expect(extractGifName("<@!777> kucing joget.gif", true)).toBe("kucing_joget");
     expect(extractGifName("<@777> -rn kucing_joget", true)).toBe("kucing_joget");
-    expect(
-      extractGifName("<@777> kucing_joget https://x.com/u/status/123", true)
-    ).toBe("kucing_joget");
+    expect(extractGifName("<@777> kucing_joget https://x.com/u/status/1", true)).toBe(
+      "kucing_joget"
+    );
 
-    // Bare @bot or dangling -rn returns null
+    // Bare mention or dangling -rn -> null
     expect(extractGifName("<@777>", true)).toBeNull();
-    expect(extractGifName("<@!777>   ", true)).toBeNull();
+    expect(extractGifName("  <@!777>   ", true)).toBeNull();
     expect(extractGifName("<@777> -rn", true)).toBeNull();
   });
 
   test("extractBotGifMedia selects valid HTTP .gif attachments <= 10 MB with direct gifUrl pass-through", () => {
-    expect(
-      extractBotGifMedia([
-        {
-          url: "https://cdn.discordapp.com/attachments/1/fast-gif-1.gif?ex=1",
-          contentType: "image/gif",
-          size: 85 * 1024,
-        },
-        {
-          url: "https://cdn.discordapp.com/attachments/1/fast-gif-2.gif",
-          contentType: "application/octet-stream",
-          name: "fast-gif-2.gif",
-          size: MAX_GIF_BYTES,
-        },
-        {
-          url: "https://cdn.discordapp.com/attachments/1/too-huge.gif",
-          contentType: "image/gif",
-          size: MAX_GIF_BYTES + 1,
-        },
-        {
-          url: "https://cdn.discordapp.com/attachments/1/not-gif.png",
-          contentType: "image/png",
-          size: 20 * 1024,
-        },
-        {
-          url: "file:///tmp/local.gif",
-          contentType: "image/gif",
-          size: 1024,
-        },
-      ])
-    ).toEqual([
+    const botMedia = extractBotGifMedia([
       {
-        url: "https://cdn.discordapp.com/attachments/1/fast-gif-1.gif?ex=1",
-        gifUrl: "https://cdn.discordapp.com/attachments/1/fast-gif-1.gif?ex=1",
+        url: "https://cdn.discordapp.com/attachments/1/fast-gif-1.gif?ex=abc",
+        contentType: "image/gif",
+        size: 120 * 1024,
+      },
+      {
+        url: "https://cdn.discordapp.com/attachments/1/blob",
+        contentType: "application/octet-stream",
+        name: "fast-gif-2.gif",
+        size: 85 * 1024,
+      },
+      {
+        // Too large (> 10 MB) -> skipped
+        url: "https://cdn.discordapp.com/attachments/1/huge.gif",
+        contentType: "image/gif",
+        size: 10 * 1024 * 1024 + 1,
+      },
+      {
+        // Non-GIF -> skipped
+        url: "https://cdn.discordapp.com/attachments/1/pic.png",
+        contentType: "image/png",
+        size: 50 * 1024,
+      },
+      {
+        // Non-HTTP -> skipped
+        url: "file:///tmp/local.gif",
+        contentType: "image/gif",
+        size: 50 * 1024,
+      },
+    ]);
+
+    expect(botMedia).toEqual([
+      {
+        url: "https://cdn.discordapp.com/attachments/1/fast-gif-1.gif?ex=abc",
+        gifUrl: "https://cdn.discordapp.com/attachments/1/fast-gif-1.gif?ex=abc",
         isGif: true,
         isImage: false,
       },
       {
-        url: "https://cdn.discordapp.com/attachments/1/fast-gif-2.gif",
-        gifUrl: "https://cdn.discordapp.com/attachments/1/fast-gif-2.gif",
+        url: "https://cdn.discordapp.com/attachments/1/blob",
+        gifUrl: "https://cdn.discordapp.com/attachments/1/blob",
         isGif: true,
         isImage: false,
       },

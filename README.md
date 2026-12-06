@@ -30,17 +30,39 @@ Static benchmark results recorded with Bun `1.4.5` + FFmpeg `9.0.2` (`tests/perf
 
 | Benchmark | Measured Result | CI Budget |
 | :--- | :--- | :--- |
-| Regex non-match (`10,000` msgs) | **`0.99 ms`** (`0.099 µs`/msg) | `< 200 ms` |
-| Multi-platform URL match (`10,000` msgs) | **`8.45 ms`** (`0.845 µs`/msg) | `< 200 ms` |
-| `processMessage` plain-chat ignore (`10,000` msgs) | **`3.08 ms`** (`0.308 µs`/msg) | `< 200 ms` |
-| Static `1200x1200` JPG -> `160px` 1-frame GIF | **`59.06 ms`** (`8.0 KB`) | `< 1500 ms` (`< 50 KB`) |
-| Direct `1 MB` GIF pass-through / `15 MB` stream abort | **`3.47 ms`** / **`8.10 ms`** | `< 200 ms` |
-| `ffprobe` fallback (`20s` `720p` HTTP stream) | **`55.28 ms`** | `< 3000 ms` |
-| Single `20s -> 8s` auto-trim (`720p@30fps` -> `160px` GIF) | **`183.68 ms`** (`108.2 KB`) | `< 8000 ms` (`< 10 MB`) |
-| **4x Parallel Burst** `20s -> 8s` `720p` (FIFO max `2` procs) | **`396.48 ms`** | `< 15000 ms` |
-| Bun Peak RSS / Heap Used / Post-GC Heap Delta | **`66.3 MB`** / **`9.40 MB`** / **`+0.76 MB`** | `< 256 MB` / `< 64 MB` / `< 5 MB` |
+| Regex non-match (`10,000` msgs) | **`1.48 ms`** (`0.148 µs`/msg) | `< 200 ms` |
+| Multi-platform URL match (`10,000` msgs — X/`cunnyx`/`fixupx`/`fixvx` + TikTok + IG + FB) | **`15.22 ms`** (`1.522 µs`/msg) | `< 200 ms` |
+| Custom GIF `-rn` name parse (`10,000` msgs) | **`6.35 ms`** (`0.635 µs`/msg) | `< 200 ms` |
+| `processMessage` plain-chat ignore (`10,000` msgs) | **`2.54 ms`** (`0.254 µs`/msg) | `< 200 ms` |
+| Static `1200x1200` JPG -> `160px` 1-frame GIF | **`61.25 ms`** (`8.0 KB`) | `< 1500 ms` (`< 50 KB`) |
+| Uploaded `320x320` GIF -> `160px` downscale (`@bot` upload) | **`58.16 ms`** (`21.3 KB`) | `< 1500 ms` (`< 100 KB`) |
+| Direct `1 MB` GIF pass-through / `15 MB` stream abort | **`3.99 ms`** / **`9.39 ms`** | `< 200 ms` |
+| Post-GIF reply `@bot <name>` stream rename (`150 KB`, zero FFmpeg) | **`1.77 ms`** | `< 200 ms` |
+| FxTwitter / Embed-Fixer extract + duration (HTTP) | **`0.30 ms`** | `< 500 ms` |
+| `ffprobe` fallback (`20s` `720p` HTTP stream) | **`58.14 ms`** | `< 3000 ms` |
+| Single `20s -> 8s` auto-trim (`720p@30fps` -> `160px` GIF) | **`195.80 ms`** (`108.2 KB`) | `< 8000 ms` (`< 10 MB`) |
+| **4x Parallel Burst** `20s -> 8s` `720p` (FIFO max `2` procs) | **`425.85 ms`** | `< 15000 ms` |
+| Bun Peak RSS / Heap Used / Post-GC Heap Delta | **`70.4 MB`** / **`9.10 MB`** / **`+0.84 MB`** | `< 256 MB` / `< 64 MB` / `< 5 MB` |
 | FFmpeg Peak RSS per process (`-threads 1`, max `2` active) | **`37.6 MB`** (Win) · **`~98 MB`** (static Linux) | `< 130 MB` |
-| Worst-case total RAM (Bun + `2x` concurrent FFmpeg) | **`141.5 MB`** (Win) · **`~260 MB`** (static Linux) | `< 340 MB` |
+| Worst-case total RAM (Bun + `2x` concurrent FFmpeg) | **`145.7 MB`** (Win) · **`~260 MB`** (static Linux) | `< 340 MB` |
+
+## Test Coverage (`bun run test:coverage`)
+
+Static coverage report across **`41` tests** (`284` assertions in `5` test suites):
+
+| File | % Funcs | % Lines |
+| :--- | ---: | ---: |
+| **All files** | **`96.67%`** | **`97.49%`** |
+| `src/bot.ts` | `66.67%` | `98.23%` |
+| `src/media.ts` | `100.00%` | `100.00%` |
+| `src/ffmpeg.ts` | `100.00%` | `98.14%` |
+| `src/pipeline.ts` | `100.00%` | `100.00%` |
+| `src/extractors/index.ts` | `100.00%` | `100.00%` |
+| `src/extractors/facebook.ts` | `100.00%` | `100.00%` |
+| `src/extractors/tiktok.ts` | `100.00%` | `98.00%` |
+| `src/extractors/twitter.ts` | `100.00%` | `94.87%` |
+| `src/extractors/ogp.ts` | `100.00%` | `93.55%` |
+| `src/extractors/instagram.ts` | `100.00%` | `92.16%` |
 
 ## Project Structure
 
@@ -68,6 +90,7 @@ src/
 ```bash
 bun install
 bun test
+bun run test:coverage
 bun run test:perf
 bun start
 ```

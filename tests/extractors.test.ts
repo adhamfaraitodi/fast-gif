@@ -369,8 +369,9 @@ describe("FxTwitter + VxTwitter Multi-Asset Extractor (Video, GIF & Static Image
 });
 
 describe("TikTok Extractor (20s Timeout + 1x Rate-Limit Retry) & Unified Router", () => {
-  test("extracts TikTok video & slides, retries once on TikWM rate limit, and ignores Tenor/Klipy", async () => {
+  test("extracts TikTok video & slides, retries on JSON & HTTP 429 rate limits, and routes all platforms via fetchMediaFromUrl", async () => {
     let rateLimitedCalls = 0;
+    let http429Calls = 0;
     const tikServer = Bun.serve({
       port: 0,
       fetch(req) {
@@ -383,6 +384,34 @@ describe("TikTok Extractor (20s Timeout + 1x Rate-Limit Retry) & Unified Router"
               duration: 21,
             },
           });
+        }
+        if (target.includes("nodur")) {
+          return Response.json({
+            code: 0,
+            data: {
+              play: "https://v16m.tiktokcdn.com/nodur.mp4",
+              duration: 0,
+            },
+          });
+        }
+        if (target.includes("emptydata")) {
+          return Response.json({ code: 0, data: {} });
+        }
+        if (target.includes("http429_ok")) {
+          http429Calls++;
+          if (http429Calls === 1) {
+            return new Response("Too Many Requests", { status: 429 });
+          }
+          return Response.json({
+            code: 0,
+            data: {
+              play: "https://v16m.tiktokcdn.com/after429.mp4",
+              duration: 5,
+            },
+          });
+        }
+        if (target.includes("http429_always")) {
+          return new Response("Too Many Requests", { status: 429 });
         }
         if (target.includes("ratelimit")) {
           rateLimitedCalls++;
@@ -416,6 +445,30 @@ describe("TikTok Extractor (20s Timeout + 1x Rate-Limit Retry) & Unified Router"
       },
     });
 
+    const routerMockServer = Bun.serve({
+      port: 0,
+      fetch(req) {
+        const { pathname } = new URL(req.url);
+        if (pathname === "/videos/ROUTERIG/1") {
+          return new Response(null, {
+            status: 302,
+            headers: { Location: "https://scontent.cdninstagram.com/v/ig_router.mp4" },
+          });
+        }
+        if (pathname === "/share/r/ROUTERFB/") {
+          return new Response(
+            '<html><head><meta property="og:video" content="https://video.fbcdn.net/v/fb_router.mp4"/></head></html>',
+            { headers: { "Content-Type": "text/html" } }
+          );
+        }
+        return new Response("not found", { status: 404 });
+      },
+    });
+
+    const prevTik = process.env.TIKWM_API_URL;
+    const prevIg = process.env.IG_PRIMARY_URL;
+    const prevFb = process.env.FACEBED_URL;
+
     try {
       const tikApi = `http://127.0.0.1:${tikServer.port}/api/`;
 
@@ -430,7 +483,39 @@ describe("TikTok Extractor (20s Timeout + 1x Rate-Limit Retry) & Unified Router"
         },
       ]);
 
-      // Rate-limited on 1st attempt -> auto-retries once and succeeds!
+      // Zero duration omitted cleanly; empty data & network error return []
+      expect(
+        await fetchTikTokMedia("https://vt.tiktok.com/nodur/", tikApi, 5)
+      ).toEqual([
+        {
+          url: "https://v16m.tiktokcdn.com/nodur.mp4",
+          isGif: false,
+          isImage: false,
+        },
+      ]);
+      expect(
+        await fetchTikTokMedia("https://vt.tiktok.com/emptydata/", tikApi, 5)
+      ).toEqual([]);
+      expect(
+        await fetchTikTokMedia("https://vt.tiktok.com/vid1/", "http://127.0.0.1:1/api/", 5)
+      ).toEqual([]);
+
+      // HTTP 429 retries once and succeeds; double HTTP 429 returns []
+      expect(
+        await fetchTikTokMedia("https://vt.tiktok.com/http429_ok/", tikApi, 5)
+      ).toEqual([
+        {
+          url: "https://v16m.tiktokcdn.com/after429.mp4",
+          duration: 5,
+          isGif: false,
+          isImage: false,
+        },
+      ]);
+      expect(
+        await fetchTikTokMedia("https://vt.tiktok.com/http429_always/", tikApi, 5)
+      ).toEqual([]);
+
+      // JSON rate-limited on 1st attempt -> auto-retries once and succeeds!
       expect(
         await fetchTikTokMedia("https://www.tiktok.com/@u/video/ratelimit", tikApi, 5)
       ).toEqual([
@@ -463,6 +548,31 @@ describe("TikTok Extractor (20s Timeout + 1x Rate-Limit Retry) & Unified Router"
         await fetchTikTokMedia("https://vt.tiktok.com/fail/", tikApi, 5)
       ).toEqual([]);
 
+      // Unified fetchMediaFromUrl router dispatches TikTok, Instagram, and Facebook hosts
+      process.env.TIKWM_API_URL = tikApi;
+      process.env.IG_PRIMARY_URL = `http://127.0.0.1:${routerMockServer.port}`;
+      process.env.FACEBED_URL = `http://127.0.0.1:${routerMockServer.port}`;
+
+      expect(await fetchMediaFromUrl("https://vt.tiktok.com/vid1/")).toHaveLength(1);
+      expect(
+        await fetchMediaFromUrl("https://www.instagram.com/reel/ROUTERIG/")
+      ).toEqual([
+        {
+          url: "https://scontent.cdninstagram.com/v/ig_router.mp4",
+          isGif: false,
+          isImage: false,
+        },
+      ]);
+      expect(
+        await fetchMediaFromUrl("https://www.facebook.com/share/r/ROUTERFB/")
+      ).toEqual([
+        {
+          url: "https://video.fbcdn.net/v/fb_router.mp4",
+          isGif: false,
+          isImage: false,
+        },
+      ]);
+
       expect(
         await fetchMediaFromUrl("https://tenor.com/view/anime-goku-gif-8246706")
       ).toEqual([]);
@@ -471,7 +581,14 @@ describe("TikTok Extractor (20s Timeout + 1x Rate-Limit Retry) & Unified Router"
       ).toEqual([]);
       expect(await fetchMediaFromUrl("not-a-valid-url")).toEqual([]);
     } finally {
+      if (prevTik === undefined) delete process.env.TIKWM_API_URL;
+      else process.env.TIKWM_API_URL = prevTik;
+      if (prevIg === undefined) delete process.env.IG_PRIMARY_URL;
+      else process.env.IG_PRIMARY_URL = prevIg;
+      if (prevFb === undefined) delete process.env.FACEBED_URL;
+      else process.env.FACEBED_URL = prevFb;
       tikServer.stop(true);
+      routerMockServer.stop(true);
     }
   });
 });
@@ -877,13 +994,20 @@ describe("Facebook Reels, Videos & Share Posts Extractor (Facebed OGP + fb.watch
         },
       ]);
 
-      // 4) Private / login-walled post returns []
+      // 4) Private / login-walled post, 404 upstream, and invalid URL return []
       expect(
         await fetchFacebookMedia(
           "https://www.facebook.com/share/r/PRIVATE1/",
           facebedBase
         )
       ).toEqual([]);
+      expect(
+        await fetchFacebookMedia(
+          "https://www.facebook.com/share/r/MISSING404/",
+          facebedBase
+        )
+      ).toEqual([]);
+      expect(await fetchFacebookMedia("not-a-valid-url", facebedBase)).toEqual([]);
     } finally {
       fbServer.stop(true);
       shortServer.stop(true);
