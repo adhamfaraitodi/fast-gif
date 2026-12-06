@@ -2,7 +2,7 @@
 
 Discord bot (Bun + `discord.js` + FFmpeg) that passively converts **X & Embed Fixers** (`x.com`, `fixupx.com`, `cunnyx.com`, `fixvx.com`), **TikTok**, **Instagram (Posts & Reels)**, & **Facebook (Reels, Videos & Share Posts)** links — plus **user-uploaded media, ⭐ Favorited GIFs, & Discord Stickers when tagging `@bot`** — into Favorite-able max `160px` `.gif` attachments:
 
-- **X GIF Pass-Through (`<= 10 MB`)**: Downloads `.gif` assets directly with size & `GIF8` magic-header validation only (zero FFmpeg processing), falling back to MP4 conversion if needed.
+- **X GIF Pass-Through (`<= 10 MB`)**: Downloads `.gif` assets directly with size & `GIF8` magic-header validation only (zero FFmpeg processing), falling back to MP4 conversion if needed. Pasted `gif.fxtwitter.com/tweet_video/*.webp|gif` links (FxTwitter's GIF mixer, often `HTTP 530`) are rewritten to X's own `video.twimg.com/tweet_video/*.mp4`, and `<1s` X GIFs keep every frame.
 - **Link Videos (`<= 25s` input, auto-trimmed to first `8s`)**: Accepts X, TikTok, Instagram, & Facebook videos/Reels up to `25` seconds (with `20s` timeout + 1x retry on TikTok, multi-tier InstaFix/`hhinstagram` fallback on Instagram, and Facebed + `fb.watch` resolution on Facebook), auto-trims to the first `8` seconds, and encodes to a crisp max `160px`, `10 FPS` 2-pass custom-palette `.gif`.
 - **Static Images -> 1-Frame GIF & Mixed-Media X Posts**: Converts static X photos, TikTok photo-carousel slides, Instagram `/p/` image/carousel posts (`?img_index=N`, `/share/p/`), and Facebook `/share/p/` photo posts into compact (`~8–18 KB`) max `160px` 1-frame `.gif` files so Discord renders the ⭐ **Add to Favorites** button (free sticker behavior). Mixed X posts containing **both images and videos/GIFs** (inside a single tweet or across a main tweet + quote tweet across `x.com`, `fixupx.com`, `cunnyx.com`, & `fixvx.com`) convert **all** eligible media items together without duplicating per-slide URLs.
 - **User Media Upload, Stickers & Favorited Embeds (`@bot` user or `@Fast GIF` role mention, max 4 items)**: Upload images, GIFs, WebPs, or videos with `@bot` — or reply `@bot` to an existing attachment, **⭐ Favorited GIF** (Discord CDN / Tenor / Klipy / Giphy), **Discord Sticker** (`PNG`, `APNG`, `GIF`), or **forwarded message** — to convert up to **4 media items** concurrently:
@@ -22,7 +22,7 @@ Discord bot (Bun + `discord.js` + FFmpeg) that passively converts **X & Embed Fi
 | **Sprint 2** | Auto-Trim & Multi-Asset | Raised video acceptance to `20s` with `7s` stream auto-trim (`-t` before `-i`), parallel multi-asset tweet & quote-tweet processing, and `<= 10 MB` / `<= 10-file` Discord reply batching. |
 | **Sprint 3** | Multi-Platform, `@bot` Uploads, WebP & Railway Optimization | Added **TikTok** (`20s` timeout + 1x retry), **Instagram** (`/reel/`, `/p/` image & carousel posts, `?img_index=N`, `/share/`), & **Facebook** (`/share/r|v|p/`, `/reel/`, `/watch`, `fb.watch`); raised link video limit to **`25s`** (`8s` auto-trim); static image -> 1-frame `160px` GIF; **`@bot` user upload / reply** (max 4 files, `<= 4 MB` each, `<= 20s` video, **`160px` GIF + static/animated WebP downscaler**); pinned static **FFmpeg `9.0.2`** (`webp_anim`); and added global Railway RAM limiter (`max 2` FFmpeg processes, `-threads 1`). |
 | **Sprint 4** | Modular Architecture, Mixed X + Embed Fixers, Zero-Cache & Graceful Shutdown | Split monolithic `src/pipeline.ts` (`928` lines) into `src/media.ts`, `src/ffmpeg.ts`, `src/extractors/{ogp,twitter,tiktok,instagram,facebook,index}.ts` + thin `src/pipeline.ts` barrel; split `tests/pipeline.test.ts` (`1,344` lines) into `tests/{media,extractors,ffmpeg}.test.ts`; updated X URL matching to **`x.com`, `fixupx.com`, `cunnyx.com`, & `fixvx.com`** (dropped legacy `twitter.com`), enabled full **mixed image + video** extraction across single tweets + **main/quote tweets** (FxTwitter + VxTwitter `qrt`/`qrtURL`, `transcode_url`/`formats` fallbacks, per-tweet URL dedup); configured **zero-cache `discord.js`** (`Options.cacheWithLimits`); added **`SIGTERM`/`SIGINT` graceful shutdown** (`client.destroy()`); routed `ffprobe` through the global `max 2` limiter (`20s` timeout); and added `://` fast-exit before URL regex matching. |
-| **Sprint 5** | `@bot <name>` Custom GIF Naming, Stream Rename, ⭐ Favorites / Stickers & IG Reel Hardening | Added custom GIF naming via **`@bot <name>`** on user media uploads, links, and replies (`{ attachment, name }`, auto-numbering `<name>-1.gif`, `<name>-2.gif`), **zero-FFmpeg post-GIF rename** on bot GIF messages & Favorited `<= 160px` Discord CDN GIFs (using refreshed `embeds` signed URLs), `@bot` reply/tag support for **⭐ Favorited GIFs** (`> 160px` GIF/WebP & Tenor/Klipy/Giphy `gifv` embeds), **Discord Stickers** (`PNG`, `APNG`, `GIF`), **forwarded message snapshots**, and **managed `@Bot` Role mentions** (`<@&roleId>`), plus hardened Instagram Reel fallback when InstaFix redirects `/videos/{code}/1` to `.jpg` thumbnails (`hhinstagram` + `Discordbot` FFmpeg `-user_agent`). |
+| **Sprint 5** | `@bot <name>` Custom GIF Naming, Stream Rename, ⭐ Favorites / Stickers & IG Reel Hardening | Added custom GIF naming via **`@bot <name>`** on user media uploads, links, and replies (`{ attachment, name }`, auto-numbering `<name>-1.gif`, `<name>-2.gif`), **zero-FFmpeg post-GIF rename** on bot GIF messages & Favorited `<= 160px` Discord CDN GIFs (using refreshed `embeds` signed URLs), `@bot` reply/tag support for **⭐ Favorited GIFs** (`> 160px` GIF/WebP & Tenor/Klipy/Giphy `gifv` embeds), **Discord Stickers** (`PNG`, `APNG`, `GIF`), **forwarded message snapshots**, and **managed `@Bot` Role mentions** (`<@&roleId>`), plus hardened Instagram Reel fallback when InstaFix redirects `/videos/{code}/1` to `.jpg` thumbnails (`hhinstagram` + `Discordbot` FFmpeg `-user_agent`). **`gif.fxtwitter.com` X GIF links** (`/tweet_video/{id}.webp|gif|mp4`, FxTwitter's GIF mixer currently `HTTP 530`) rewrite to `video.twimg.com/tweet_video/{id}.mp4`; replying `@bot [name]` to an X/TikTok/IG/FB link message now converts it; `<1s` clips keep all native frames (`resizeGif`) and `resizeGif` caps input at `8s`. |
 
 ## Performance Benchmarks (`bun run test:perf`)
 
@@ -48,14 +48,14 @@ Static benchmark results recorded with Bun `1.4.5` + FFmpeg `9.0.2` (`tests/perf
 
 ## Test Coverage (`bun run test:coverage`)
 
-Static coverage report across **`44` tests** (`297` assertions in `5` test suites):
+Static coverage report across **`49` tests** (`314` assertions in `6` test suites):
 
 | File | % Funcs | % Lines |
 | :--- | ---: | ---: |
-| **All files** | **`96.84%`** | **`97.24%`** |
-| `src/bot.ts` | `68.42%` | `98.37%` |
-| `src/media.ts` | `100.00%` | `96.10%` |
-| `src/ffmpeg.ts` | `100.00%` | `98.34%` |
+| **All files** | **`96.84%`** | **`97.25%`** |
+| `src/bot.ts` | `68.42%` | `98.39%` |
+| `src/media.ts` | `100.00%` | `96.22%` |
+| `src/ffmpeg.ts` | `100.00%` | `98.36%` |
 | `src/pipeline.ts` | `100.00%` | `100.00%` |
 | `src/extractors/index.ts` | `100.00%` | `100.00%` |
 | `src/extractors/facebook.ts` | `100.00%` | `100.00%` |

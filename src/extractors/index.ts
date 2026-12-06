@@ -1,4 +1,4 @@
-import { TWITTER_HOST_REGEX, type TwitterMedia } from "../media";
+import { TWITTER_HOST_REGEX, type TwitterMedia, resolveFxGifUrl } from "../media";
 import { fetchFacebookMedia } from "./facebook";
 import { fetchInstagramMedia, fetchInstagramReelMedia } from "./instagram";
 import { fetchTikTokMedia } from "./tiktok";
@@ -17,6 +17,9 @@ export async function fetchMediaFromUrl(
 ): Promise<TwitterMedia[]> {
   try {
     const host = new URL(rawUrl).hostname.toLowerCase();
+    if (host === "gif.fxtwitter.com") {
+      return resolveFxGifUrl(rawUrl);
+    }
     if (TWITTER_HOST_REGEX.test(host)) {
       return fetchTwitterMedia(rawUrl);
     }

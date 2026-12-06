@@ -213,7 +213,8 @@ async function processAndReplyMedia(
               : await probeDuration(media.url);
           if (!isValidDuration(duration, maxDurationSeconds)) return null;
 
-          const path = await makeGif(media.url);
+          // <1s clips (e.g. 2-frame 20fps X GIFs) would collapse to 1 frame at 10 FPS; keep native frames
+          const path = await (duration < 1 ? makeResizedGif : makeGif)(media.url);
           createdFiles.push(path);
           return path;
         } catch (error) {
@@ -259,7 +260,7 @@ export async function processMessage(
     message.content.includes("<@&") ? message.mentions?.roles?.values() : null
   );
   const customGifName = mentioned ? extractGifName(message.content) : null;
-  const urls = extractSupportedUrls(message.content);
+  let urls = extractSupportedUrls(message.content);
 
   if (mentioned) {
     let uploadedMedia = extractUserMessageMedia(message, urls.length === 0);
@@ -281,6 +282,10 @@ export async function processMessage(
           }
         } else {
           uploadedMedia = extractUserMessageMedia(refMsg, true);
+          // Reply @bot [name] to a message holding X/TikTok/IG/FB links -> run the link extractors
+          if (uploadedMedia.length === 0 && urls.length === 0) {
+            urls = extractSupportedUrls(refMsg.content ?? "");
+          }
         }
       } catch {
         // Replied message deleted or inaccessible

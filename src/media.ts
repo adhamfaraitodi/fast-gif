@@ -5,7 +5,11 @@ const TWITTER_URL_REGEX =
   /https?:\/\/(?:[a-z0-9-]+\.)?(?:x|fixupx|cunnyx|fixvx)\.com\/[^\s<>)"'|]+/gi;
 
 const SUPPORTED_URL_REGEX =
-  /https?:\/\/(?:(?:[a-z0-9-]+\.)?(?:x|fixupx|cunnyx|fixvx)\.com\/|(?:(?:www|vm|vt|m)\.)?tiktok\.com\/|(?:www\.|m\.)?instagram\.com\/(?:(?:share\/)?(?:reels?|p)\/|[A-Za-z0-9._]+\/(?:reels?|p)\/)|(?:(?:www|m|web)\.)?facebook\.com\/(?:share\/|reels?\/|watch(?:\/|\?)|photo(?:\.php|\/|\?)|[A-Za-z0-9._-]+\/(?:videos|posts)\/)|fb\.watch\/)[^\s<>)"'|]+/gi;
+  /https?:\/\/(?:(?:[a-z0-9-]+\.)?(?:x|fixupx|cunnyx|fixvx)\.com\/|gif\.fxtwitter\.com\/tweet_video\/|(?:(?:www|vm|vt|m)\.)?tiktok\.com\/|(?:www\.|m\.)?instagram\.com\/(?:(?:share\/)?(?:reels?|p)\/|[A-Za-z0-9._]+\/(?:reels?|p)\/)|(?:(?:www|m|web)\.)?facebook\.com\/(?:share\/|reels?\/|watch(?:\/|\?)|photo(?:\.php|\/|\?)|[A-Za-z0-9._-]+\/(?:videos|posts)\/)|fb\.watch\/)[^\s<>)"'|]+/gi;
+
+// gif.fxtwitter.com (FxTwitter's GIF mixer) is often down (HTTP 530), but its path holds the X tweet_video ID.
+const FX_GIF_URL_REGEX =
+  /^https?:\/\/gif\.fxtwitter\.com\/tweet_video\/([A-Za-z0-9_-]+)\.(?:webp|gif|mp4)(?:$|[?#])/i;
 
 const ANY_HTTP_URL_REGEX = /https?:\/\/[^\s<>)"'|]+/gi;
 const TWITTER_STATUS_PATH_REGEX = /\/status(?:es)?\/(\d+)/i;
@@ -118,6 +122,14 @@ export function extractTwitterStatusId(rawUrl: string): string | null {
   } catch {
     return null;
   }
+}
+
+/** Rewrites gif.fxtwitter.com/tweet_video/{id}.(webp|gif|mp4) to X's own CDN MP4 (animated GIF source). */
+export function resolveFxGifUrl(rawUrl: string): TwitterMedia[] {
+  const id = rawUrl.match(FX_GIF_URL_REGEX)?.[1];
+  return id
+    ? [{ url: `https://video.twimg.com/tweet_video/${id}.mp4`, isGif: true, isImage: false }]
+    : [];
 }
 
 export function sanitizeGifName(raw: string): string | null {

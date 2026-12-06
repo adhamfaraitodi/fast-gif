@@ -151,6 +151,8 @@ export async function resizeGif(
   return runFfmpeg(
     [
       ...httpInputArgs(inputUrlOrPath),
+      "-t",
+      String(MAX_GIF_DURATION_SECONDS),
       "-i",
       inputUrlOrPath,
       "-filter_complex",
