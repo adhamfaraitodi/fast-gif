@@ -81,8 +81,8 @@ describe("Discord Client Setup", () => {
   });
 });
 
-describe("Bot Message Handler (Twitter/X & TikTok + @bot User Uploads)", () => {
-  test("ignores bot messages, unmentioned attachments, Tenor, Klipy, and unsupported URLs immediately", async () => {
+describe("Bot Message Handler (X + Embed Fixers, TikTok, Instagram, Facebook & @bot Uploads)", () => {
+  test("ignores bot messages, unmentioned attachments, dropped twitter.com, Tenor, Klipy, and unsupported URLs immediately", async () => {
     let fetchCalls = 0;
     let convertCalls = 0;
     const fakeDeps = {
@@ -130,7 +130,7 @@ describe("Bot Message Handler (Twitter/X & TikTok + @bot User Uploads)", () => {
       {
         author: { bot: false },
         content:
-          "https://tenor.com/view/goku-123 https://klipy.com/gifs/begone-witch https://youtube.com",
+          "https://twitter.com/u/status/1 https://tenor.com/view/goku-123 https://klipy.com/gifs/begone-witch https://youtube.com",
         reply: async () => {},
       },
       fakeDeps
@@ -388,7 +388,7 @@ describe("Bot Message Handler (Twitter/X & TikTok + @bot User Uploads)", () => {
     expect(existsSync(tempGif2)).toBe(false);
   });
 
-  test("converts static Twitter images via convertImageToGif without ffprobe or video convertToGif", async () => {
+  test("converts static X images via convertImageToGif without ffprobe or video convertToGif", async () => {
     const imgGif = join(tmpdir(), `fast-gif-img-${process.pid}.gif`);
     await writeFile(imgGif, "GIF89a_IMG");
 
@@ -435,7 +435,7 @@ describe("Bot Message Handler (Twitter/X & TikTok + @bot User Uploads)", () => {
     expect(existsSync(imgGif)).toBe(false);
   });
 
-  test("processes both image and video from a mixed X/Twitter post and deduplicates same-tweet slide URLs", async () => {
+  test("processes both image and video from a mixed X/embed-fixer post and deduplicates same-tweet slide URLs", async () => {
     const gifPhoto = join(tmpdir(), `fast-gif-xmix-photo-${process.pid}.gif`);
     const gifVideo = join(tmpdir(), `fast-gif-xmix-video-${process.pid}.gif`);
     await writeFile(gifPhoto, "GIF89a_PHOTO");
@@ -450,7 +450,7 @@ describe("Bot Message Handler (Twitter/X & TikTok + @bot User Uploads)", () => {
       {
         author: { bot: false },
         content:
-          "cek dua media ini https://fxtwitter.com/u/status/888/photo/1 dan https://x.com/u/status/888/video/2",
+          "cek dua media ini https://cunnyx.com/u/status/888/photo/1 https://fixupx.com/u/status/888/video/2 https://fixvx.com/u/status/888",
         reply: async (opts) => {
           replies.push(opts.files);
         },
@@ -493,7 +493,7 @@ describe("Bot Message Handler (Twitter/X & TikTok + @bot User Uploads)", () => {
     expect(existsSync(gifVideo)).toBe(false);
   });
 
-  test("downloads Twitter GIFs directly without ffprobe/ffmpeg, skips oversized GIFs, and falls back to MP4 if unavailable", async () => {
+  test("downloads X GIFs directly without ffprobe/ffmpeg, skips oversized GIFs, and falls back to MP4 if unavailable", async () => {
     const directGif = join(tmpdir(), `fast-gif-direct-${process.pid}.gif`);
     const fallbackGif = join(tmpdir(), `fast-gif-fallback-${process.pid}.gif`);
     await writeFile(directGif, "GIF89a");

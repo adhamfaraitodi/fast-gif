@@ -9,7 +9,7 @@ import {
 } from "../src/extractors";
 
 describe("FxTwitter + VxTwitter Multi-Asset Extractor (Video, GIF & Static Image)", () => {
-  test("extracts mixed image + video posts, combines main + quoted tweet media, handles transcode_url/formats, and falls back to VxTwitter + qrtURL", async () => {
+  test("extracts mixed image + video posts across x/fixupx/cunnyx/fixvx, combines main + quoted tweet media, and drops twitter.com in router", async () => {
     let vxCalls = 0;
 
     const fxServer = Bun.serve({
@@ -239,7 +239,7 @@ describe("FxTwitter + VxTwitter Multi-Asset Extractor (Video, GIF & Static Image
       expect(vxCalls).toBe(0);
 
       expect(
-        await fetchTwitterMedia("https://fxtwitter.com/u/status/103/photo/2", endpoints)
+        await fetchTwitterMedia("https://cunnyx.com/u/status/103/photo/2", endpoints)
       ).toEqual([
         {
           url: "https://video.twimg.com/ext/multi1.mp4",
@@ -308,7 +308,7 @@ describe("FxTwitter + VxTwitter Multi-Asset Extractor (Video, GIF & Static Image
       ]);
 
       expect(
-        await fetchTwitterMedia("https://twitter.com/u/status/201", endpoints)
+        await fetchTwitterMedia("https://x.com/u/status/201", endpoints)
       ).toEqual([
         {
           url: "https://pbs.twimg.com/media/201.jpg",
@@ -336,7 +336,7 @@ describe("FxTwitter + VxTwitter Multi-Asset Extractor (Video, GIF & Static Image
 
       // VxTwitter fallback combining main photo + quoted video via qrtURL
       expect(
-        await fetchTwitterMedia("https://vxtwitter.com/u/status/202", endpoints)
+        await fetchTwitterMedia("https://fixvx.com/u/status/202", endpoints)
       ).toEqual([
         {
           url: "https://pbs.twimg.com/media/main202.jpg",
@@ -355,11 +355,12 @@ describe("FxTwitter + VxTwitter Multi-Asset Extractor (Video, GIF & Static Image
       ]);
       expect(vxCalls).toBe(3);
 
-      // Embed-fixer domains route through fetchMediaFromUrl to Twitter extractor
-      expect(await fetchMediaFromUrl("https://fxtwitter.com/elonmusk")).toEqual([]);
+      // Supported X + embed-fixer domains route cleanly; twitter.com is dropped
+      expect(await fetchMediaFromUrl("https://x.com/elonmusk")).toEqual([]);
       expect(await fetchMediaFromUrl("https://fixupx.com/elonmusk")).toEqual([]);
-      expect(await fetchMediaFromUrl("https://vxtwitter.com/elonmusk")).toEqual([]);
+      expect(await fetchMediaFromUrl("https://cunnyx.com/elonmusk")).toEqual([]);
       expect(await fetchMediaFromUrl("https://fixvx.com/elonmusk")).toEqual([]);
+      expect(await fetchMediaFromUrl("https://twitter.com/u/status/101")).toEqual([]);
     } finally {
       fxServer.stop(true);
       vxServer.stop(true);

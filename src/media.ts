@@ -1,11 +1,11 @@
 export const TWITTER_HOST_REGEX =
-  /(?:^|\.)(?:x|twitter|fxtwitter|vxtwitter|fixupx|fixvx)\.com$/i;
+  /(?:^|\.)(?:x|fixupx|cunnyx|fixvx)\.com$/i;
 
 const TWITTER_URL_REGEX =
-  /https?:\/\/(?:[a-z0-9-]+\.)?(?:x|twitter|fxtwitter|vxtwitter|fixupx|fixvx)\.com\/[^\s<>)"'|]+/gi;
+  /https?:\/\/(?:[a-z0-9-]+\.)?(?:x|fixupx|cunnyx|fixvx)\.com\/[^\s<>)"'|]+/gi;
 
 const SUPPORTED_URL_REGEX =
-  /https?:\/\/(?:(?:[a-z0-9-]+\.)?(?:x|twitter|fxtwitter|vxtwitter|fixupx|fixvx)\.com\/|(?:(?:www|vm|vt|m)\.)?tiktok\.com\/|(?:www\.|m\.)?instagram\.com\/(?:(?:share\/)?(?:reels?|p)\/|[A-Za-z0-9._]+\/(?:reels?|p)\/)|(?:(?:www|m|web)\.)?facebook\.com\/(?:share\/|reels?\/|watch(?:\/|\?)|photo(?:\.php|\/|\?)|[A-Za-z0-9._-]+\/(?:videos|posts)\/)|fb\.watch\/)[^\s<>)"'|]+/gi;
+  /https?:\/\/(?:(?:[a-z0-9-]+\.)?(?:x|fixupx|cunnyx|fixvx)\.com\/|(?:(?:www|vm|vt|m)\.)?tiktok\.com\/|(?:www\.|m\.)?instagram\.com\/(?:(?:share\/)?(?:reels?|p)\/|[A-Za-z0-9._]+\/(?:reels?|p)\/)|(?:(?:www|m|web)\.)?facebook\.com\/(?:share\/|reels?\/|watch(?:\/|\?)|photo(?:\.php|\/|\?)|[A-Za-z0-9._-]+\/(?:videos|posts)\/)|fb\.watch\/)[^\s<>)"'|]+/gi;
 
 const TWITTER_STATUS_PATH_REGEX = /\/status(?:es)?\/(\d+)/i;
 

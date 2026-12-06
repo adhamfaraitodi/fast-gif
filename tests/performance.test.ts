@@ -136,7 +136,7 @@ describe("Performance Benchmarks (Sprint 3)", () => {
     ]);
   });
 
-  test("hot-path Twitter/X + TikTok URL filtering handles 10,000 messages under 200ms", async () => {
+  test("hot-path X + TikTok URL filtering handles 10,000 messages under 200ms", async () => {
     const iterations = 10_000;
 
     const t0 = performance.now();
@@ -150,7 +150,7 @@ describe("Performance Benchmarks (Sprint 3)", () => {
     const t1 = performance.now();
     for (let i = 0; i < iterations; i++) {
       extractSupportedUrls(
-        "||https://x.com/u/status/1|| https://vt.tiktok.com/ZSY1/ https://www.instagram.com/reel/DRIwnlcko1Y/ <https://twitter.com/u/status/2>!"
+        "||https://x.com/u/status/1|| https://vt.tiktok.com/ZSY1/ https://www.instagram.com/reel/DRIwnlcko1Y/ <https://fixupx.com/u/status/2>!"
       );
     }
     const multiPlatformMs = performance.now() - t1;

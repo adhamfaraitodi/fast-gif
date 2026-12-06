@@ -10,18 +10,17 @@ import {
   isValidDuration,
 } from "../src/media";
 
-describe("URL Regex Extraction (Twitter/X, TikTok, Instagram & Facebook)", () => {
-  test("isolates Twitter/X (including fxtwitter/fixupx/vxtwitter/fixvx), TikTok, Instagram, and Facebook URLs surrounded by text", () => {
+describe("URL Regex Extraction (X + Embed Fixers, TikTok, Instagram & Facebook)", () => {
+  test("isolates X (x.com, fixupx.com, cunnyx.com, fixvx.com), TikTok, Instagram, and Facebook URLs surrounded by text", () => {
     const text = [
       "Check https://x.com/user/status/123!",
-      "mix1 https://fxtwitter.com/user/status/321/photo/1!",
-      "mix2 https://g.fxtwitter.com/user/status/322",
-      "mix3 https://fixupx.com/user/status/323/video/2",
-      "mix4 https://vxtwitter.com/user/status/324",
-      "mix5 https://fixvx.com/user/status/325",
+      "mix1 https://fixupx.com/user/status/321/photo/1!",
+      "mix2 https://g.fixupx.com/user/status/322",
+      "mix3 https://cunnyx.com/user/status/323/video/2!",
+      "mix4 https://fixvx.com/user/status/325",
       "and https://vt.tiktok.com/ZSYabc123/",
       "plus (https://www.tiktok.com/@u/video/987)!",
-      "and ||https://mobile.twitter.com/u/status/456||",
+      "and ||https://mobile.x.com/u/status/456||",
       "reel1 https://www.instagram.com/reel/DRIwnlcko1Y/?igsh=abc!",
       "reel2 <https://instagram.com/reels/CmXl7Usr6ww/>",
       "reel3 https://www.instagram.com/nasa/reel/C9tQN85vix-/",
@@ -37,14 +36,13 @@ describe("URL Regex Extraction (Twitter/X, TikTok, Instagram & Facebook)", () =>
 
     expect(extractSupportedUrls(text)).toEqual([
       "https://x.com/user/status/123",
-      "https://fxtwitter.com/user/status/321/photo/1",
-      "https://g.fxtwitter.com/user/status/322",
-      "https://fixupx.com/user/status/323/video/2",
-      "https://vxtwitter.com/user/status/324",
+      "https://fixupx.com/user/status/321/photo/1",
+      "https://g.fixupx.com/user/status/322",
+      "https://cunnyx.com/user/status/323/video/2",
       "https://fixvx.com/user/status/325",
       "https://vt.tiktok.com/ZSYabc123/",
       "https://www.tiktok.com/@u/video/987",
-      "https://mobile.twitter.com/u/status/456",
+      "https://mobile.x.com/u/status/456",
       "https://www.instagram.com/reel/DRIwnlcko1Y/?igsh=abc",
       "https://instagram.com/reels/CmXl7Usr6ww/",
       "https://www.instagram.com/nasa/reel/C9tQN85vix-/",
@@ -59,14 +57,15 @@ describe("URL Regex Extraction (Twitter/X, TikTok, Instagram & Facebook)", () =>
     ]);
   });
 
-  test("ignores Tenor, Klipy, plain chat, and other unsupported or lookalike domains", () => {
+  test("drops twitter.com and ignores Tenor, Klipy, plain chat, and lookalike domains", () => {
     expect(
       extractTwitterUrls(
-        "Look (https://twitter.com/jack/status/20?s=20)!,; and https://fixupx.com/jack/status/21!"
+        "Look (https://x.com/jack/status/20?s=20)!,; https://cunnyx.com/jack/status/21! https://fixvx.com/jack/status/22 https://twitter.com/jack/status/99"
       )
     ).toEqual([
-      "https://twitter.com/jack/status/20?s=20",
-      "https://fixupx.com/jack/status/21",
+      "https://x.com/jack/status/20?s=20",
+      "https://cunnyx.com/jack/status/21",
+      "https://fixvx.com/jack/status/22",
     ]);
     expect(extractSupportedUrls("UPPER HTTPS://X.COM/u/status/777!")).toEqual([
       "HTTPS://X.COM/u/status/777",
@@ -77,6 +76,11 @@ describe("URL Regex Extraction (Twitter/X, TikTok, Instagram & Facebook)", () =>
     expect(
       extractSupportedUrls(
         [
+          "https://twitter.com/user/status/123",
+          "https://mobile.twitter.com/user/status/456",
+          "https://www.twitter.com/user/status/789",
+          "https://fxtwitter.com/user/status/123",
+          "https://vxtwitter.com/user/status/123",
           "https://tenor.com/view/anime-goku-gif-8246706",
           "https://media1.tenor.com/m/abcAAAAC/cat.gif",
           "https://klipy.com/gifs/begone-witch",
@@ -87,14 +91,14 @@ describe("URL Regex Extraction (Twitter/X, TikTok, Instagram & Facebook)", () =>
           "https://www.facebook.com/zuck",
           "https://fakefacebook.com/share/r/1JiMudVVyX/",
           "https://notx.com/a",
-          "https://faketwitter.com/u/status/1",
+          "https://fakecunnyx.com/u/status/1",
           "https://youtube.com/watch?v=1",
         ].join(" ")
       )
     ).toEqual([]);
   });
 
-  test("deduplicates identical URLs and extracts canonical X/Twitter status IDs across domains", () => {
+  test("deduplicates identical URLs and extracts canonical X status IDs across x/fixupx/cunnyx/fixvx only", () => {
     const text =
       "https://vm.tiktok.com/abc https://x.com/u/status/1 https://vm.tiktok.com/abc!";
     expect(extractSupportedUrls(text)).toEqual([
@@ -103,10 +107,10 @@ describe("URL Regex Extraction (Twitter/X, TikTok, Instagram & Facebook)", () =>
     ]);
 
     expect(extractTwitterStatusId("https://x.com/u/status/98765/photo/1")).toBe("98765");
-    expect(extractTwitterStatusId("https://g.fxtwitter.com/i/statuses/98765?s=20")).toBe("98765");
-    expect(extractTwitterStatusId("https://fixupx.com/u/status/98765/video/2")).toBe("98765");
-    expect(extractTwitterStatusId("https://vxtwitter.com/u/status/555")).toBe("555");
+    expect(extractTwitterStatusId("https://g.fixupx.com/i/statuses/98765?s=20")).toBe("98765");
+    expect(extractTwitterStatusId("https://cunnyx.com/u/status/98765/video/2")).toBe("98765");
     expect(extractTwitterStatusId("https://fixvx.com/u/status/555")).toBe("555");
+    expect(extractTwitterStatusId("https://twitter.com/u/status/98765")).toBeNull();
     expect(extractTwitterStatusId("https://x.com/elonmusk")).toBeNull();
     expect(extractTwitterStatusId("https://www.tiktok.com/@u/video/98765")).toBeNull();
     expect(extractTwitterStatusId("not-a-url")).toBeNull();
