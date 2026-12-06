@@ -1,13 +1,18 @@
 import { describe, expect, test } from "bun:test";
 import {
+  MAX_GIF_BYTES,
+  MAX_GIF_NAME_LENGTH,
   MAX_UPLOAD_ATTACHMENTS,
   MAX_UPLOAD_BYTES,
   MAX_UPLOAD_DURATION_SECONDS,
+  extractBotGifMedia,
+  extractGifName,
   extractSupportedUrls,
   extractTwitterStatusId,
   extractTwitterUrls,
   extractUploadedMedia,
   isValidDuration,
+  sanitizeGifName,
 } from "../src/media";
 
 describe("URL Regex Extraction (X + Embed Fixers, TikTok, Instagram & Facebook)", () => {
@@ -234,6 +239,108 @@ describe("User Uploaded Attachment Extraction (Max 4 Media Items, <= 4 MB Each)"
     ).toEqual([
       {
         url: "https://cdn.discordapp.com/emojis/123.webp?animated=true",
+        isGif: true,
+        isImage: false,
+      },
+    ]);
+  });
+});
+
+describe("Sprint 5: Custom GIF Naming (-rn & @bot) & Bot GIF Stream Extraction", () => {
+  test("sanitizeGifName normalizes spaces & symbols, strips .gif suffix & traversal, caps at 64 chars, and rejects empty names", () => {
+    expect(MAX_GIF_NAME_LENGTH).toBe(64);
+    expect(sanitizeGifName("kucing_joget")).toBe("kucing_joget");
+    expect(sanitizeGifName("  kucing joget lucu  ")).toBe("kucing_joget_lucu");
+    expect(sanitizeGifName('"kucing-joget.GIF"')).toBe("kucing-joget");
+    expect(sanitizeGifName("../../../etc/passwd.gif")).toBe("etc_passwd");
+    expect(sanitizeGifName("wuthering_鳴潮_1")).toBe("wuthering_鳴潮_1");
+    expect(sanitizeGifName("x".repeat(90))).toBe("x".repeat(64));
+    expect(sanitizeGifName("")).toBeNull();
+    expect(sanitizeGifName("   .gif  ")).toBeNull();
+    expect(sanitizeGifName("!!!???")).toBeNull();
+  });
+
+  test("extractGifName parses -rn flag on link messages while ignoring URLs with -rn, plain chat, and dangling -rn", () => {
+    expect(
+      extractGifName("https://x.com/u/status/123 -rn kucing_joget")
+    ).toBe("kucing_joget");
+    expect(
+      extractGifName("liat ini https://x.com/u/status/123 -rn kucing joget")
+    ).toBe("kucing_joget");
+    expect(
+      extractGifName('-rn "kucing joget" https://fixupx.com/u/status/123')
+    ).toBe("kucing_joget");
+    expect(
+      extractGifName("-RN kucing-joget.gif https://cunnyx.com/u/status/123")
+    ).toBe("kucing-joget");
+
+    // Must ignore plain chat around URLs and -rn substrings inside URLs/words
+    expect(
+      extractGifName("eh liat ini kocak banget https://x.com/u/status/123")
+    ).toBeNull();
+    expect(
+      extractGifName("https://www.instagram.com/reel/C9t-rn_vix-/?ref=a-rn-b")
+    ).toBeNull();
+    expect(
+      extractGifName("learn-rn tutorial https://x.com/u/status/123")
+    ).toBeNull();
+    expect(extractGifName("https://x.com/u/status/123 -rn   ")).toBeNull();
+  });
+
+  test("extractGifName with allowBareText=true parses @bot <name> for uploads & bot-reply renames", () => {
+    expect(extractGifName("<@777> kucing_joget", true)).toBe("kucing_joget");
+    expect(extractGifName("<@!777> kucing joget.gif", true)).toBe("kucing_joget");
+    expect(extractGifName("<@777> -rn kucing_joget", true)).toBe("kucing_joget");
+    expect(
+      extractGifName("<@777> kucing_joget https://x.com/u/status/123", true)
+    ).toBe("kucing_joget");
+
+    // Bare @bot or dangling -rn returns null
+    expect(extractGifName("<@777>", true)).toBeNull();
+    expect(extractGifName("<@!777>   ", true)).toBeNull();
+    expect(extractGifName("<@777> -rn", true)).toBeNull();
+  });
+
+  test("extractBotGifMedia selects valid HTTP .gif attachments <= 10 MB with direct gifUrl pass-through", () => {
+    expect(
+      extractBotGifMedia([
+        {
+          url: "https://cdn.discordapp.com/attachments/1/fast-gif-1.gif?ex=1",
+          contentType: "image/gif",
+          size: 85 * 1024,
+        },
+        {
+          url: "https://cdn.discordapp.com/attachments/1/fast-gif-2.gif",
+          contentType: "application/octet-stream",
+          name: "fast-gif-2.gif",
+          size: MAX_GIF_BYTES,
+        },
+        {
+          url: "https://cdn.discordapp.com/attachments/1/too-huge.gif",
+          contentType: "image/gif",
+          size: MAX_GIF_BYTES + 1,
+        },
+        {
+          url: "https://cdn.discordapp.com/attachments/1/not-gif.png",
+          contentType: "image/png",
+          size: 20 * 1024,
+        },
+        {
+          url: "file:///tmp/local.gif",
+          contentType: "image/gif",
+          size: 1024,
+        },
+      ])
+    ).toEqual([
+      {
+        url: "https://cdn.discordapp.com/attachments/1/fast-gif-1.gif?ex=1",
+        gifUrl: "https://cdn.discordapp.com/attachments/1/fast-gif-1.gif?ex=1",
+        isGif: true,
+        isImage: false,
+      },
+      {
+        url: "https://cdn.discordapp.com/attachments/1/fast-gif-2.gif",
+        gifUrl: "https://cdn.discordapp.com/attachments/1/fast-gif-2.gif",
         isGif: true,
         isImage: false,
       },

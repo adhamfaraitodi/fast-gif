@@ -8,6 +8,8 @@ const SUPPORTED_URL_REGEX =
   /https?:\/\/(?:(?:[a-z0-9-]+\.)?(?:x|fixupx|cunnyx|fixvx)\.com\/|(?:(?:www|vm|vt|m)\.)?tiktok\.com\/|(?:www\.|m\.)?instagram\.com\/(?:(?:share\/)?(?:reels?|p)\/|[A-Za-z0-9._]+\/(?:reels?|p)\/)|(?:(?:www|m|web)\.)?facebook\.com\/(?:share\/|reels?\/|watch(?:\/|\?)|photo(?:\.php|\/|\?)|[A-Za-z0-9._-]+\/(?:videos|posts)\/)|fb\.watch\/)[^\s<>)"'|]+/gi;
 
 const TWITTER_STATUS_PATH_REGEX = /\/status(?:es)?\/(\d+)/i;
+const RENAME_FLAG_REGEX = /(?:^|\s)-rn(?:\s|$)/i;
+const RENAME_VALUE_REGEX = /(?:^|\s)-rn\s+(?:"([^"]+)"|'([^']+)'|([^\r\n]+))/i;
 
 export const MAX_INPUT_DURATION_SECONDS = 25;
 export const MAX_UPLOAD_DURATION_SECONDS = 20;
@@ -16,6 +18,8 @@ export const MAX_UPLOAD_BYTES = 4 * 1024 * 1024; // 4 MB per user-uploaded asset
 export const MAX_GIF_DURATION_SECONDS = 8;
 export const MAX_GIF_WIDTH = 160;
 export const MAX_GIF_BYTES = 10 * 1024 * 1024; // 10 MB Discord attachment limit
+export const MAX_GIF_NAME_LENGTH = 64;
+export const MAX_FILES_PER_REPLY = 10;
 export const TIKTOK_TIMEOUT_MS = 20_000;
 
 // Railway RAM guard: max 2 ffmpeg/ffprobe processes x 1 decoder thread keeps RSS minimal.
@@ -97,6 +101,42 @@ export function extractTwitterStatusId(rawUrl: string): string | null {
   }
 }
 
+export function sanitizeGifName(raw: string): string | null {
+  const unwrapped = raw
+    .trim()
+    .replace(/^(?:"(.*)"|'(.*)')$/, "$1$2")
+    .trim()
+    .replace(/\.gif$/i, "");
+  const slug = unwrapped
+    .replace(/\s+/g, "_")
+    .replace(/[^\p{L}\p{N}_-]+/gu, "_")
+    .replace(/_+/g, "_")
+    .replace(/^[_-]+|[_-]+$/g, "")
+    .slice(0, MAX_GIF_NAME_LENGTH)
+    .replace(/^[_-]+|[_-]+$/g, "");
+  return slug.length > 0 ? slug : null;
+}
+
+export function extractGifName(
+  content: string,
+  allowBareText = false
+): string | null {
+  const cleaned = content
+    .replace(/https?:\/\/\S+/gi, " ")
+    .replace(/<(?:@!?|@&|#)\d+>/g, " ")
+    .replace(/\|\|/g, " ");
+
+  if (RENAME_FLAG_REGEX.test(cleaned)) {
+    const match = cleaned.match(RENAME_VALUE_REGEX);
+    const rawValue = match?.[1] ?? match?.[2] ?? match?.[3];
+    return rawValue ? sanitizeGifName(rawValue) : null;
+  }
+
+  if (!allowBareText) return null;
+  const firstLine = cleaned.trim().split(/\r?\n/)[0] ?? "";
+  return firstLine ? sanitizeGifName(firstLine) : null;
+}
+
 export function isValidDuration(
   durationSeconds: number,
   maxSeconds = MAX_INPUT_DURATION_SECONDS
@@ -115,6 +155,13 @@ const RASTER_IMAGE_MIMES = new Set([
   "image/bmp",
 ]);
 
+function isValidAttachmentSize(size: number | undefined, maxBytes: number): boolean {
+  return (
+    size === undefined ||
+    (Number.isFinite(size) && size > 0 && size <= maxBytes)
+  );
+}
+
 export function extractUploadedMedia(
   attachments: Iterable<UploadedAttachment>,
   maxItems = MAX_UPLOAD_ATTACHMENTS,
@@ -124,11 +171,7 @@ export function extractUploadedMedia(
 
   for (const att of attachments) {
     if (results.length >= maxItems) break;
-    if (!isHttpUrl(att.url)) continue;
-    if (
-      typeof att.size === "number" &&
-      (!Number.isFinite(att.size) || att.size <= 0 || att.size > maxBytes)
-    ) {
+    if (!isHttpUrl(att.url) || !isValidAttachmentSize(att.size, maxBytes)) {
       continue;
     }
 
@@ -162,6 +205,40 @@ export function extractUploadedMedia(
         url: att.url,
         ...(duration !== undefined ? { duration } : {}),
         isGif: false,
+        isImage: false,
+      });
+    }
+  }
+
+  return results;
+}
+
+export function extractBotGifMedia(
+  attachments: Iterable<UploadedAttachment>,
+  maxItems = MAX_FILES_PER_REPLY,
+  maxBytes = MAX_GIF_BYTES
+): TwitterMedia[] {
+  const results: TwitterMedia[] = [];
+
+  for (const att of attachments) {
+    if (results.length >= maxItems) break;
+    if (!isHttpUrl(att.url) || !isValidAttachmentSize(att.size, maxBytes)) {
+      continue;
+    }
+
+    const mime = att.contentType?.toLowerCase().split(";")[0]?.trim() ?? "";
+    const noSpecificMime = mime === "" || mime === "application/octet-stream";
+    const nameOrUrl = att.name ?? att.url;
+
+    if (
+      mime === "image/gif" ||
+      (noSpecificMime && /\.gif(?:$|[?#])/i.test(nameOrUrl))
+    ) {
+      // Bot's own GIFs are already <=160px; set gifUrl so bot streams directly without FFmpeg.
+      results.push({
+        url: att.url,
+        gifUrl: att.url,
+        isGif: true,
         isImage: false,
       });
     }

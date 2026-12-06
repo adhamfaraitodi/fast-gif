@@ -5,7 +5,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Events, GatewayIntentBits, MessageManager } from "discord.js";
 import {
+  type ReplyFile,
   createDiscordClient,
+  formatReplyFiles,
   isBotMentioned,
   processMessage,
   registerGracefulShutdown,
@@ -149,12 +151,12 @@ describe("Bot Message Handler (X + Embed Fixers, TikTok, Instagram, Facebook & @
       })
     );
 
-    const uploadedBatches: string[][] = [];
+    const uploadedBatches: ReplyFile[][] = [];
     const convertedUrls: string[] = [];
     const resizedGifUrls: string[] = [];
     let directGifCalls = 0;
 
-    // 1. Direct upload with <@777>:
+    // 1. Direct unnamed upload with <@777>:
     // - 5 MB photo (> 4 MB limit -> skipped immediately!)
     // - 18s 3 MB video (OK -> convertToGif)
     // - 22s 2 MB video (> 20s upload limit -> rejected!)
@@ -164,7 +166,7 @@ describe("Bot Message Handler (X + Embed Fixers, TikTok, Instagram, Facebook & @
     await processMessage(
       {
         author: { bot: false },
-        content: "<@777> tolong jadiin gif 160px",
+        content: "<@777>",
         client: { user: { id: "777" } },
         attachments: [
           {
@@ -238,7 +240,7 @@ describe("Bot Message Handler (X + Embed Fixers, TikTok, Instagram, Facebook & @
     expect(existsSync(uploadFiles[2]!)).toBe(false);
 
     // 2. Reply to another user's GIF + image message while tagging <@!777>
-    const refBatches: string[][] = [];
+    const refBatches: ReplyFile[][] = [];
     await processMessage(
       {
         author: { bot: false },
@@ -247,6 +249,7 @@ describe("Bot Message Handler (X + Embed Fixers, TikTok, Instagram, Facebook & @
         attachments: [],
         reference: { messageId: "555" },
         fetchReference: async () => ({
+          author: { id: "888" },
           attachments: [
             {
               url: "https://cdn.discordapp.com/attachments/1/replied.jpg",
@@ -294,7 +297,7 @@ describe("Bot Message Handler (X + Embed Fixers, TikTok, Instagram, Facebook & @
     await writeFile(tempGif1, "GIF89a");
     await writeFile(tempGif2, "GIF89a");
 
-    const uploadedFiles: string[][] = [];
+    const uploadedFiles: ReplyFile[][] = [];
     let probeCalls = 0;
 
     await processMessage(
@@ -395,7 +398,7 @@ describe("Bot Message Handler (X + Embed Fixers, TikTok, Instagram, Facebook & @
     let probeCalls = 0;
     let videoConvertCalls = 0;
     let imageConvertCalls = 0;
-    const uploaded: string[][] = [];
+    const uploaded: ReplyFile[][] = [];
 
     await processMessage(
       {
@@ -444,7 +447,7 @@ describe("Bot Message Handler (X + Embed Fixers, TikTok, Instagram, Facebook & @
     let fetchCalls = 0;
     const imageInputs: string[] = [];
     const videoInputs: string[] = [];
-    const replies: string[][] = [];
+    const replies: ReplyFile[][] = [];
 
     await processMessage(
       {
@@ -499,7 +502,7 @@ describe("Bot Message Handler (X + Embed Fixers, TikTok, Instagram, Facebook & @
     await writeFile(directGif, "GIF89a");
     await writeFile(fallbackGif, "GIF89a");
 
-    const uploaded: string[][] = [];
+    const uploaded: ReplyFile[][] = [];
     let probeCalls = 0;
     let convertCalls = 0;
 
@@ -628,7 +631,7 @@ describe("Bot Message Handler (X + Embed Fixers, TikTok, Instagram, Facebook & @
 
     let activeCount = 0;
     let maxConcurrent = 0;
-    const uploadedBatches: string[][] = [];
+    const uploadedBatches: ReplyFile[][] = [];
 
     await processMessage(
       {
@@ -692,7 +695,7 @@ describe("Bot Message Handler (X + Embed Fixers, TikTok, Instagram, Facebook & @
         return p;
       })
     );
-    const slideBatches: string[][] = [];
+    const slideBatches: ReplyFile[][] = [];
 
     await processMessage(
       {
@@ -722,5 +725,207 @@ describe("Bot Message Handler (X + Embed Fixers, TikTok, Instagram, Facebook & @
     for (const p of slideFiles) {
       expect(existsSync(p)).toBe(false);
     }
+  });
+
+  test("Sprint 5: names GIFs upfront via -rn on links and @bot <name> on uploads (single & multi-asset)", async () => {
+    expect(formatReplyFiles(["/tmp/a.gif"], null, 1)).toEqual(["/tmp/a.gif"]);
+    expect(formatReplyFiles(["/tmp/a.gif"], "kucing_joget", 1)).toEqual([
+      { attachment: "/tmp/a.gif", name: "kucing_joget.gif" },
+    ]);
+    expect(formatReplyFiles(["/tmp/b.gif"], "kucing_joget", 11, 10)).toEqual([
+      { attachment: "/tmp/b.gif", name: "kucing_joget-11.gif" },
+    ]);
+
+    const linkSingle = join(tmpdir(), `fast-gif-rn-single-${process.pid}.gif`);
+    const linkMulti1 = join(tmpdir(), `fast-gif-rn-multi1-${process.pid}.gif`);
+    const linkMulti2 = join(tmpdir(), `fast-gif-rn-multi2-${process.pid}.gif`);
+    const uploadNamed = join(tmpdir(), `fast-gif-rn-upload-${process.pid}.gif`);
+    await Promise.all([
+      writeFile(linkSingle, "GIF89a_1"),
+      writeFile(linkMulti1, "GIF89a_2"),
+      writeFile(linkMulti2, "GIF89a_3"),
+      writeFile(uploadNamed, "GIF89a_4"),
+    ]);
+
+    const replies: ReplyFile[][] = [];
+
+    // 1. Single-asset link with -rn kucing_joget
+    await processMessage(
+      {
+        author: { bot: false },
+        content: "https://x.com/u/status/901 -rn kucing_joget",
+        reply: async (opts) => {
+          replies.push(opts.files);
+        },
+      },
+      {
+        fetchMediaFromUrl: async () => [
+          {
+            url: "https://video.twimg.com/901.mp4",
+            duration: 8.5,
+            isGif: false,
+            isImage: false,
+          },
+        ],
+        convertToGif: async () => linkSingle,
+      }
+    );
+
+    // 2. Multi-asset link with quoted -rn "kucing joget" -> kucing_joget-1.gif, kucing_joget-2.gif
+    await processMessage(
+      {
+        author: { bot: false },
+        content: 'https://cunnyx.com/u/status/902 -rn "kucing joget"',
+        reply: async (opts) => {
+          replies.push(opts.files);
+        },
+      },
+      {
+        fetchMediaFromUrl: async () => [
+          {
+            url: "https://pbs.twimg.com/media/902.jpg",
+            isGif: false,
+            isImage: true,
+          },
+          {
+            url: "https://video.twimg.com/902.mp4",
+            duration: 10.0,
+            isGif: false,
+            isImage: false,
+          },
+        ],
+        convertImageToGif: async () => linkMulti1,
+        convertToGif: async () => linkMulti2,
+      }
+    );
+
+    // 3. Direct upload with <@777> kucing_joget
+    await processMessage(
+      {
+        author: { bot: false },
+        content: "<@777> kucing_joget",
+        client: { user: { id: "777" } },
+        attachments: [
+          {
+            url: "https://cdn.discordapp.com/attachments/1/cat.png",
+            contentType: "image/png",
+            size: 256 * 1024,
+          },
+        ],
+        reply: async (opts) => {
+          replies.push(opts.files);
+        },
+      },
+      {
+        convertImageToGif: async () => uploadNamed,
+      }
+    );
+
+    expect(replies).toEqual([
+      [{ attachment: linkSingle, name: "kucing_joget.gif" }],
+      [
+        { attachment: linkMulti1, name: "kucing_joget-1.gif" },
+        { attachment: linkMulti2, name: "kucing_joget-2.gif" },
+      ],
+      [{ attachment: uploadNamed, name: "kucing_joget.gif" }],
+    ]);
+    expect(existsSync(linkSingle)).toBe(false);
+    expect(existsSync(linkMulti1)).toBe(false);
+    expect(existsSync(linkMulti2)).toBe(false);
+    expect(existsSync(uploadNamed)).toBe(false);
+  });
+
+  test("Sprint 5: renames finished bot GIFs on reply @bot <name> via stream download with zero FFmpeg execution, and ignores bare @bot reply to bot", async () => {
+    const streamedGif = join(tmpdir(), `fast-gif-stream-rn-${process.pid}.gif`);
+    await writeFile(streamedGif, "GIF89a_STREAM");
+
+    const streamedUrls: string[] = [];
+    const replies: ReplyFile[][] = [];
+    let ffmpegCalls = 0;
+
+    const noFfmpegDeps = {
+      downloadDirectGif: async (url: string) => {
+        streamedUrls.push(url);
+        return { status: "ok" as const, path: streamedGif };
+      },
+      resizeGif: async () => {
+        ffmpegCalls++;
+        return streamedGif;
+      },
+      convertToGif: async () => {
+        ffmpegCalls++;
+        return streamedGif;
+      },
+      convertImageToGif: async () => {
+        ffmpegCalls++;
+        return streamedGif;
+      },
+      getVideoDuration: async () => {
+        ffmpegCalls++;
+        return 5;
+      },
+    };
+
+    // 1. Bare <@777> reply to bot's own GIF message without a name -> ignored (0 downloads, 0 replies)
+    await processMessage(
+      {
+        author: { bot: false },
+        content: "<@777>",
+        client: { user: { id: "777" } },
+        attachments: [],
+        reference: { messageId: "bot-msg-1" },
+        fetchReference: async () => ({
+          author: { id: "777" },
+          attachments: [
+            {
+              url: "https://cdn.discordapp.com/attachments/1/fast-gif-uuid.gif",
+              contentType: "image/gif",
+              size: 48 * 1024,
+            },
+          ],
+        }),
+        reply: async (opts) => {
+          replies.push(opts.files);
+        },
+      },
+      noFfmpegDeps
+    );
+
+    expect(streamedUrls).toHaveLength(0);
+    expect(replies).toHaveLength(0);
+
+    // 2. Reply <@777> kucing_joget to bot's own GIF message -> stream download + re-upload as kucing_joget.gif, zero FFmpeg!
+    await processMessage(
+      {
+        author: { bot: false },
+        content: "<@777> kucing_joget",
+        client: { user: { id: "777" } },
+        attachments: [],
+        reference: { messageId: "bot-msg-1" },
+        fetchReference: async () => ({
+          author: { id: "777" },
+          attachments: [
+            {
+              url: "https://cdn.discordapp.com/attachments/1/fast-gif-uuid.gif",
+              contentType: "image/gif",
+              size: 48 * 1024,
+            },
+          ],
+        }),
+        reply: async (opts) => {
+          replies.push(opts.files);
+        },
+      },
+      noFfmpegDeps
+    );
+
+    expect(ffmpegCalls).toBe(0);
+    expect(streamedUrls).toEqual([
+      "https://cdn.discordapp.com/attachments/1/fast-gif-uuid.gif",
+    ]);
+    expect(replies).toEqual([
+      [{ attachment: streamedGif, name: "kucing_joget.gif" }],
+    ]);
+    expect(existsSync(streamedGif)).toBe(false);
   });
 });

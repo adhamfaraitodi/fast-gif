@@ -9,6 +9,9 @@ Discord bot (Bun + `discord.js` + FFmpeg) that passively converts **X & Embed Fi
   - **Images** -> 1-frame `160px` GIF.
   - **GIFs & WebP (static or animated, e.g. saved Discord emoji)** -> downscaled to max `160px` GIF (preserving animation & transparency).
   - **Videos (`<= 20s`)** -> auto-trimmed to `8s` `160px` GIF.
+- **Custom GIF Naming & Instant Post-GIF Rename (`-rn` & `@bot <name>`)**:
+  - **Before conversion**: Add `-rn kucing_joget` (or `-rn "kucing joget"`) to any supported link, or upload/reply to user media with `@bot kucing_joget`, to name the output `kucing_joget.gif` (or `kucing_joget-1.gif`, `kucing_joget-2.gif` for multi-asset posts) so it is searchable inside Discord ⭐ **Favorites**.
+  - **After GIF is generated**: Reply to the bot's own GIF message with `@bot kucing_joget` — the bot streams the finished `.gif` (`~10–200 KB`, **zero FFmpeg/ffprobe re-encoding**) and re-uploads it as `kucing_joget.gif` while keeping the original message intact.
 - **Railway RAM Guard, Graceful Shutdown & Batching**: Zero-cache `discord.js` client (`Options.cacheWithLimits`), instant `SIGTERM`/`SIGINT` gateway disconnect (`client.destroy()` to prevent duplicate replies during Railway rolling deploys), global `ffmpeg` + `ffprobe` concurrency cap (`FFMPEG_CONCURRENCY = 2`, `-threads 1`, `60s`/`20s` kill timeouts), `://` plain-chat short-circuit, `<= 10 MB` / `<= 10-file` reply batching, and deterministic temp-file cleanup.
 
 ## Sprint Changelog
@@ -19,6 +22,7 @@ Discord bot (Bun + `discord.js` + FFmpeg) that passively converts **X & Embed Fi
 | **Sprint 2** | Auto-Trim & Multi-Asset | Raised video acceptance to `20s` with `7s` stream auto-trim (`-t` before `-i`), parallel multi-asset tweet & quote-tweet processing, and `<= 10 MB` / `<= 10-file` Discord reply batching. |
 | **Sprint 3** | Multi-Platform, `@bot` Uploads, WebP & Railway Optimization | Added **TikTok** (`20s` timeout + 1x retry), **Instagram** (`/reel/`, `/p/` image & carousel posts, `?img_index=N`, `/share/`), & **Facebook** (`/share/r|v|p/`, `/reel/`, `/watch`, `fb.watch`); raised link video limit to **`25s`** (`8s` auto-trim); static image -> 1-frame `160px` GIF; **`@bot` user upload / reply** (max 4 files, `<= 4 MB` each, `<= 20s` video, **`160px` GIF + static/animated WebP downscaler**); pinned static **FFmpeg `9.0.2`** (`webp_anim`); and added global Railway RAM limiter (`max 2` FFmpeg processes, `-threads 1`). |
 | **Sprint 4** | Modular Architecture, Mixed X + Embed Fixers, Zero-Cache & Graceful Shutdown | Split monolithic `src/pipeline.ts` (`928` lines) into `src/media.ts`, `src/ffmpeg.ts`, `src/extractors/{ogp,twitter,tiktok,instagram,facebook,index}.ts` + thin `src/pipeline.ts` barrel; split `tests/pipeline.test.ts` (`1,344` lines) into `tests/{media,extractors,ffmpeg}.test.ts`; updated X URL matching to **`x.com`, `fixupx.com`, `cunnyx.com`, & `fixvx.com`** (dropped legacy `twitter.com`), enabled full **mixed image + video** extraction across single tweets + **main/quote tweets** (FxTwitter + VxTwitter `qrt`/`qrtURL`, `transcode_url`/`formats` fallbacks, per-tweet URL dedup); configured **zero-cache `discord.js`** (`Options.cacheWithLimits`); added **`SIGTERM`/`SIGINT` graceful shutdown** (`client.destroy()`); routed `ffprobe` through the global `max 2` limiter (`20s` timeout); and added `://` fast-exit before URL regex matching. |
+| **Sprint 5** | Custom GIF Naming & Post-Facto Stream Rename | Added upfront custom GIF naming via **`-rn <name>`** on supported links (`https://x.com/... -rn kucing_joget`) and **`@bot <name>`** on user media uploads/replies (via native `discord.js` `{ attachment, name }`, auto-numbering `<name>-1.gif`, `<name>-2.gif` for multi-asset posts), plus **zero-FFmpeg post-GIF rename** when replying `@bot <name>` to a bot GIF message (`<= 10 MB` stream + `GIF8` magic check, preserving original CDN links). |
 
 ## Performance Benchmarks (`bun run test:perf`)
 
@@ -42,8 +46,8 @@ Static benchmark results recorded with Bun `1.4.5` + FFmpeg `9.0.2` (`tests/perf
 
 ```text
 src/
-├── bot.ts                  # Zero-cache Discord client, SIGTERM handler, @bot trigger & batching
-├── media.ts                # Constants, types, URL regex, tweet ID dedup, duration & upload validators
+├── bot.ts                  # Zero-cache Discord client, SIGTERM handler, @bot trigger & GIF naming
+├── media.ts                # Constants, URL regex, GIF name sanitizer (-rn / @bot) & upload validators
 ├── ffmpeg.ts               # Global FIFO concurrency limiter, FFmpeg/ffprobe & GIF downloader
 ├── pipeline.ts             # Public barrel re-exporting media, ffmpeg & extractors
 └── extractors/

@@ -1,5 +1,6 @@
 import { Client, Events, GatewayIntentBits, Options } from "discord.js";
 import {
+  MAX_FILES_PER_REPLY,
   MAX_GIF_BYTES,
   MAX_INPUT_DURATION_SECONDS,
   MAX_UPLOAD_DURATION_SECONDS,
@@ -9,6 +10,8 @@ import {
   convertImageToGif,
   convertToGif,
   downloadDirectGif,
+  extractBotGifMedia,
+  extractGifName,
   extractSupportedUrls,
   extractTwitterStatusId,
   extractUploadedMedia,
@@ -18,6 +21,8 @@ import {
   isValidDuration,
   resizeGif,
 } from "./pipeline";
+
+export type ReplyFile = string | { attachment: string; name: string };
 
 export interface AttachmentCollection {
   values(): Iterable<UploadedAttachment>;
@@ -29,9 +34,12 @@ export interface IncomingMessage {
   client?: { user?: { id: string } | null };
   attachments?: AttachmentCollection;
   reference?: { messageId?: string } | null;
-  fetchReference?: () => Promise<{ attachments?: AttachmentCollection }>;
+  fetchReference?: () => Promise<{
+    author?: { id?: string } | null;
+    attachments?: AttachmentCollection;
+  }>;
   reply: (options: {
-    files: string[];
+    files: ReplyFile[];
     allowedMentions?: { repliedUser: boolean };
   }) => Promise<unknown>;
 }
@@ -46,8 +54,6 @@ export interface PipelineDeps {
   resizeGif?: typeof resizeGif;
 }
 
-const MAX_FILES_PER_REPLY = 10;
-
 // Check raw <@id> / <@!id> in text so replying to the bot never triggers by accident
 export function isBotMentioned(
   content: string,
@@ -55,6 +61,22 @@ export function isBotMentioned(
 ): boolean {
   if (!botId) return false;
   return content.includes(`<@${botId}>`) || content.includes(`<@!${botId}>`);
+}
+
+export function formatReplyFiles(
+  batch: string[],
+  gifName: string | null,
+  totalFiles: number,
+  startIndex = 0
+): ReplyFile[] {
+  if (!gifName || batch.length === 0) return batch;
+  if (totalFiles === 1) {
+    return [{ attachment: batch[0]!, name: `${gifName}.gif` }];
+  }
+  return batch.map((attachment, idx) => ({
+    attachment,
+    name: `${gifName}-${startIndex + idx + 1}.gif`,
+  }));
 }
 
 function batchFilesBySize(
@@ -91,7 +113,8 @@ async function processAndReplyMedia(
   maxDurationSeconds: number,
   message: IncomingMessage,
   deps: PipelineDeps,
-  sourceLabel: string
+  sourceLabel: string,
+  gifName: string | null = null
 ): Promise<void> {
   const fetchDirectGif = deps.downloadDirectGif ?? downloadDirectGif;
   const probeDuration = deps.getVideoDuration ?? getVideoDuration;
@@ -104,7 +127,7 @@ async function processAndReplyMedia(
     const results = await Promise.all(
       mediaList.map(async (media): Promise<string | null> => {
         try {
-          // Twitter GIFs: direct pass-through (<= 10 MB), fallback to MP4 stream if unavailable
+          // Direct GIF pass-through (X GIFs & post-GIF bot reply rename <= 10 MB)
           if (media.isGif && media.gifUrl) {
             const direct = await fetchDirectGif(media.gifUrl);
             if (direct.status === "ok") {
@@ -153,11 +176,13 @@ async function processAndReplyMedia(
     const gifPaths = results.filter((p): p is string => p !== null);
     if (gifPaths.length === 0) return;
 
+    let sentCount = 0;
     for (const batch of batchFilesBySize(gifPaths)) {
       await message.reply({
-        files: batch,
+        files: formatReplyFiles(batch, gifName, gifPaths.length, sentCount),
         allowedMentions: { repliedUser: false },
       });
+      sentCount += batch.length;
     }
   } catch (error) {
     console.error(`[fast-gif] Failed processing ${sourceLabel}:`, error);
@@ -174,10 +199,16 @@ export async function processMessage(
 ): Promise<void> {
   if (message.author.bot) return;
 
-  if (isBotMentioned(message.content, message.client?.user?.id)) {
+  const botId = message.client?.user?.id;
+  const mentioned = isBotMentioned(message.content, botId);
+
+  if (mentioned) {
+    const uploadGifName = extractGifName(message.content, true);
     let uploadedMedia = extractUploadedMedia(
       message.attachments?.values() ?? []
     );
+    let sourceLabel = "user upload";
+
     if (
       uploadedMedia.length === 0 &&
       message.reference?.messageId &&
@@ -185,20 +216,31 @@ export async function processMessage(
     ) {
       try {
         const refMsg = await message.fetchReference();
-        uploadedMedia = extractUploadedMedia(
-          refMsg.attachments?.values() ?? []
-        );
+        if (botId && refMsg.author?.id === botId) {
+          if (uploadGifName) {
+            uploadedMedia = extractBotGifMedia(
+              refMsg.attachments?.values() ?? []
+            );
+            sourceLabel = "bot gif rename";
+          }
+        } else {
+          uploadedMedia = extractUploadedMedia(
+            refMsg.attachments?.values() ?? []
+          );
+        }
       } catch {
         // Replied message deleted or inaccessible
       }
     }
+
     if (uploadedMedia.length > 0) {
       await processAndReplyMedia(
         uploadedMedia,
         MAX_UPLOAD_DURATION_SECONDS,
         message,
         deps,
-        "user upload"
+        sourceLabel,
+        uploadGifName
       );
     }
   }
@@ -206,6 +248,7 @@ export async function processMessage(
   const urls = extractSupportedUrls(message.content);
   if (urls.length === 0) return;
 
+  const linkGifName = extractGifName(message.content, mentioned);
   const resolveMedia =
     deps.fetchMediaFromUrl ?? deps.fetchTwitterMedia ?? fetchMediaFromUrl;
 
@@ -224,7 +267,8 @@ export async function processMessage(
         MAX_INPUT_DURATION_SECONDS,
         message,
         deps,
-        url
+        url,
+        linkGifName
       );
     } catch (error) {
       console.error(`[fast-gif] Failed processing ${url}:`, error);
