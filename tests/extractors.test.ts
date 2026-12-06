@@ -594,7 +594,7 @@ describe("TikTok Extractor (20s Timeout + 1x Rate-Limit Retry) & Unified Router"
 });
 
 describe("Instagram Reels & Posts Extractor (Primary + Fallback + /share/)", () => {
-  test("resolves CDN MP4 redirect, falls back on primary error, handles direct video/mp4 stream & share links, and rejects login redirects", async () => {
+  test("resolves CDN MP4 redirect, falls back on primary error or .jpg thumbnail redirect, handles direct video/mp4 stream & share links, and rejects login redirects", async () => {
     let primaryHits = 0;
 
     const primaryServer = Bun.serve({
@@ -607,6 +607,16 @@ describe("Instagram Reels & Posts Extractor (Primary + Fallback + /share/)", () 
             status: 302,
             headers: {
               Location: "https://scontent.cdninstagram.com/v/t2/reel1.mp4",
+            },
+          });
+        }
+        if (pathname === "/videos/JPGTHUMB/1") {
+          // InstaFix failed to extract video and redirected /videos/{code}/1 to a .jpg thumbnail!
+          return new Response(null, {
+            status: 302,
+            headers: {
+              Location:
+                "https://scontent.cdninstagram.com/v/t51.82787-15/thumb_n.jpg?stp=dst-jpg_e15_tt6",
             },
           });
         }
@@ -634,7 +644,16 @@ describe("Instagram Reels & Posts Extractor (Primary + Fallback + /share/)", () 
             },
           });
         }
-        if (pathname === "/reel/DIRECT3") {
+        if (pathname === "/videos/JPGTHUMB/1") {
+          return new Response(null, {
+            status: 302,
+            headers: {
+              Location:
+                "https://scontent.cdninstagram.com/v/t51.82787-15/thumb_n.jpg?stp=dst-jpg_e15_tt6",
+            },
+          });
+        }
+        if (pathname === "/reel/DIRECT3" || pathname === "/reel/JPGTHUMB") {
           return new Response(new Uint8Array([0]), {
             status: 206,
             headers: { "Content-Type": "video/mp4" },
@@ -710,7 +729,21 @@ describe("Instagram Reels & Posts Extractor (Primary + Fallback + /share/)", () 
         },
       ]);
 
-      // 4) /share/reel/ resolves redirect -> shortcode -> CDN MP4
+      // 4) Primary & Fallback redirect /videos/{code}/1 to .jpg thumbnail -> skips .jpg and falls through to direct /reel/{code} video/mp4!
+      expect(
+        await fetchInstagramReelMedia(
+          "https://www.instagram.com/reel/JPGTHUMB/?utm_source=ig_web_copy_link",
+          igEndpoints
+        )
+      ).toEqual([
+        {
+          url: `http://127.0.0.1:${fallbackServer.port}/reel/JPGTHUMB`,
+          isGif: false,
+          isImage: false,
+        },
+      ]);
+
+      // 5) /share/reel/ resolves redirect -> shortcode -> CDN MP4
       expect(
         await fetchInstagramReelMedia(
           `http://127.0.0.1:${shareServer.port}/share/reel/SHAREXYZ/`,
@@ -724,7 +757,7 @@ describe("Instagram Reels & Posts Extractor (Primary + Fallback + /share/)", () 
         },
       ]);
 
-      // 5) Login redirect / private / non-reel returns []
+      // 6) Login redirect / private / non-reel returns []
       expect(
         await fetchInstagramReelMedia(
           "https://www.instagram.com/reel/LOGINWALL/",
@@ -796,6 +829,28 @@ describe("Instagram Reels & Posts Extractor (Primary + Fallback + /share/)", () 
             headers: {
               Location: "https://scontent.cdninstagram.com/v/t2/slide3.mp4",
             },
+          });
+        }
+        if (pathname === "/p/BROKENVIDP") {
+          return new Response(
+            `<html><head>
+              <meta property="og:video" content="/videos/BROKENVIDP/1"/>
+            </head></html>`,
+            { headers: { "Content-Type": "text/html" } }
+          );
+        }
+        if (pathname === "/videos/BROKENVIDP/1") {
+          return new Response(null, {
+            status: 302,
+            headers: {
+              Location: "https://scontent.cdninstagram.com/v/t51/broken_thumb.jpg",
+            },
+          });
+        }
+        if (pathname === "/reel/BROKENVIDP") {
+          return new Response(new Uint8Array([0]), {
+            status: 200,
+            headers: { "Content-Type": "video/mp4" },
           });
         }
         if (pathname === "/share/p/SHAREP1/") {
@@ -878,6 +933,20 @@ describe("Instagram Reels & Posts Extractor (Primary + Fallback + /share/)", () 
           url: "https://scontent.cdninstagram.com/v/t51/photo1.jpg",
           isGif: false,
           isImage: true,
+        },
+      ]);
+
+      // 5) /p/ Reel whose OGP video redirects to .jpg falls back to directReelBaseUrl /reel/{code}
+      expect(
+        await fetchInstagramMedia(
+          "https://www.instagram.com/p/BROKENVIDP/",
+          igEndpoints
+        )
+      ).toEqual([
+        {
+          url: `${base}/reel/BROKENVIDP`,
+          isGif: false,
+          isImage: false,
         },
       ]);
     } finally {

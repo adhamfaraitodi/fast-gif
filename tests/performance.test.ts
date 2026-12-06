@@ -167,7 +167,7 @@ describe("Performance Benchmarks (Sprint 5)", () => {
     ]);
   });
 
-  test("hot-path URL, embed-fixer & custom GIF name filtering handles 10,000 messages under 200ms", async () => {
+  test("hot-path URL, embed-fixer & custom @bot GIF name filtering handles 10,000 messages under 200ms", async () => {
     const iterations = 10_000;
 
     const t0 = performance.now();
@@ -188,7 +188,7 @@ describe("Performance Benchmarks (Sprint 5)", () => {
 
     const t2 = performance.now();
     for (let i = 0; i < iterations; i++) {
-      extractGifName('https://cunnyx.com/u/status/1 -rn "kucing joget"');
+      extractGifName('<@777> "kucing joget" https://cunnyx.com/u/status/1');
     }
     const renameParseMs = performance.now() - t2;
 
@@ -211,7 +211,7 @@ describe("Performance Benchmarks (Sprint 5)", () => {
         "Total (ms)": Number(multiPlatformMs.toFixed(2)),
         "Per msg (us)": Number(((multiPlatformMs * 1000) / iterations).toFixed(3)),
       },
-      "Custom GIF -rn parse (10k msgs)": {
+      "Custom GIF @bot name parse (10k msgs)": {
         "Total (ms)": Number(renameParseMs.toFixed(2)),
         "Per msg (us)": Number(((renameParseMs * 1000) / iterations).toFixed(3)),
       },
@@ -230,7 +230,8 @@ describe("Performance Benchmarks (Sprint 5)", () => {
   test("static JPG, 160px GIF downscale, direct GIF pass-through & post-GIF @bot stream rename meet speed & size budgets", async () => {
     const tImg = performance.now();
     const imgGifPath = await convertImageToGif(`${apiUrl}/photo.jpg`);
-    const imgMs = performance.now() - tImg;
+    const imgMs = performance.now();
+    const imgElapsedMs = imgMs - tImg;
     const imgGifKb = Bun.file(imgGifPath).size / 1024;
     await cleanupFile(imgGifPath);
 
@@ -280,7 +281,7 @@ describe("Performance Benchmarks (Sprint 5)", () => {
 
     console.table({
       "Static 1200px JPG -> 160px 1-frame GIF": {
-        Value: `${imgMs.toFixed(2)} ms (${imgGifKb.toFixed(1)} KB)`,
+        Value: `${imgElapsedMs.toFixed(2)} ms (${imgGifKb.toFixed(1)} KB)`,
         Budget: "< 1500 ms (< 50 KB)",
       },
       "Uploaded 320px GIF -> 160px downscale": {
@@ -295,7 +296,7 @@ describe("Performance Benchmarks (Sprint 5)", () => {
       },
     });
 
-    expect(imgMs).toBeLessThan(1500);
+    expect(imgElapsedMs).toBeLessThan(1500);
     expect(imgGifKb).toBeLessThan(50);
     expect(resizeMs).toBeLessThan(1500);
     expect(resizedGifKb).toBeLessThan(100);

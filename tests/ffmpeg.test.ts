@@ -268,6 +268,35 @@ describe("FFmpeg Execution (8s Auto-Trim, Static 1-Frame GIF, 160px GIF Downscal
     expect(existsSync(expectedGif)).toBe(false);
   });
 
+  test("sends Discordbot User-Agent on HTTP inputs so crawler-gated streams (e.g. hhinstagram) probe and convert cleanly", async () => {
+    const uaServer = Bun.serve({
+      port: 0,
+      fetch(req) {
+        const ua = req.headers.get("user-agent") ?? "";
+        if (!ua.includes("Discordbot")) {
+          return new Response("<!DOCTYPE html><html>blocked</html>", {
+            headers: { "Content-Type": "text/html" },
+          });
+        }
+        return new Response(Bun.file(sampleMp4), {
+          headers: { "Content-Type": "video/mp4" },
+        });
+      },
+    });
+
+    try {
+      const httpUrl = `http://127.0.0.1:${uaServer.port}/reel/TEST`;
+      const dur = await getVideoDuration(httpUrl);
+      expect(dur).toBeGreaterThan(1.2);
+
+      const outGif = await convertToGif(httpUrl);
+      expect(existsSync(outGif)).toBe(true);
+      await cleanupFile(outGif);
+    } finally {
+      uaServer.stop(true);
+    }
+  });
+
   test("converts static JPG image to tiny max-160px 1-frame GIF", async () => {
     const outPath = await convertImageToGif(staticJpg, staticOutGif);
     expect(outPath).toBe(staticOutGif);

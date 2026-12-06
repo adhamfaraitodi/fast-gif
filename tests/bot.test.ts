@@ -39,11 +39,17 @@ describe("Discord Client Setup", () => {
     client.destroy();
   });
 
-  test("isBotMentioned detects explicit <@id> and <@!id> tags without matching prefixes or role tags", () => {
+  test("isBotMentioned detects explicit <@id>, <@!id>, and managed bot role <@&roleId> tags without matching unrelated roles", () => {
     expect(isBotMentioned("tolong <@999> gif in", "999")).toBe(true);
     expect(isBotMentioned("<@!999>", "999")).toBe(true);
     expect(isBotMentioned("<@999123>", "999")).toBe(false);
     expect(isBotMentioned("<@&999>", "999")).toBe(false);
+    expect(
+      isBotMentioned("<@&555> senyum baik", "999", [{ tags: { botId: "999" } }])
+    ).toBe(true);
+    expect(
+      isBotMentioned("<@&555> senyum baik", "999", [{ tags: { botId: "888" } }])
+    ).toBe(false);
     expect(isBotMentioned("no mention here", "999")).toBe(false);
     expect(isBotMentioned("<@999>", undefined)).toBe(false);
   });
@@ -727,7 +733,7 @@ describe("Bot Message Handler (X + Embed Fixers, TikTok, Instagram, Facebook & @
     }
   });
 
-  test("Sprint 5: names GIFs upfront via -rn on links and @bot <name> on uploads (single & multi-asset)", async () => {
+  test("Sprint 5: names GIFs upfront via @bot <name> on uploads & links (while keeping passive links unnamed) without double-converting X OGP embeds", async () => {
     expect(formatReplyFiles(["/tmp/a.gif"], null, 1)).toEqual(["/tmp/a.gif"]);
     expect(formatReplyFiles(["/tmp/a.gif"], "kucing_joget", 1)).toEqual([
       { attachment: "/tmp/a.gif", name: "kucing_joget.gif" },
@@ -736,24 +742,27 @@ describe("Bot Message Handler (X + Embed Fixers, TikTok, Instagram, Facebook & @
       { attachment: "/tmp/b.gif", name: "kucing_joget-11.gif" },
     ]);
 
-    const linkSingle = join(tmpdir(), `fast-gif-rn-single-${process.pid}.gif`);
+    const passiveLink = join(tmpdir(), `fast-gif-passive-link-${process.pid}.gif`);
     const linkMulti1 = join(tmpdir(), `fast-gif-rn-multi1-${process.pid}.gif`);
     const linkMulti2 = join(tmpdir(), `fast-gif-rn-multi2-${process.pid}.gif`);
     const uploadNamed = join(tmpdir(), `fast-gif-rn-upload-${process.pid}.gif`);
+    const linkWithMention = join(tmpdir(), `fast-gif-rn-mention-link-${process.pid}.gif`);
     await Promise.all([
-      writeFile(linkSingle, "GIF89a_1"),
+      writeFile(passiveLink, "GIF89a_1"),
       writeFile(linkMulti1, "GIF89a_2"),
       writeFile(linkMulti2, "GIF89a_3"),
       writeFile(uploadNamed, "GIF89a_4"),
+      writeFile(linkWithMention, "GIF89a_5"),
     ]);
 
     const replies: ReplyFile[][] = [];
 
-    // 1. Single-asset link with -rn kucing_joget
+    // 1. Passive link with chat text (no @bot) -> stays unnamed string path
     await processMessage(
       {
         author: { bot: false },
-        content: "https://x.com/u/status/901 -rn kucing_joget",
+        content: "kucing joget lucu https://x.com/u/status/901",
+        client: { user: { id: "777" } },
         reply: async (opts) => {
           replies.push(opts.files);
         },
@@ -767,15 +776,16 @@ describe("Bot Message Handler (X + Embed Fixers, TikTok, Instagram, Facebook & @
             isImage: false,
           },
         ],
-        convertToGif: async () => linkSingle,
+        convertToGif: async () => passiveLink,
       }
     );
 
-    // 2. Multi-asset link with quoted -rn "kucing joget" -> kucing_joget-1.gif, kucing_joget-2.gif
+    // 2. Multi-asset link with <@777> kucing joget -> kucing_joget-1.gif, kucing_joget-2.gif
     await processMessage(
       {
         author: { bot: false },
-        content: 'https://cunnyx.com/u/status/902 -rn "kucing joget"',
+        content: "<@777> kucing joget https://cunnyx.com/u/status/902",
+        client: { user: { id: "777" } },
         reply: async (opts) => {
           replies.push(opts.files);
         },
@@ -821,18 +831,56 @@ describe("Bot Message Handler (X + Embed Fixers, TikTok, Instagram, Facebook & @
       }
     );
 
+    // 4. <@777> senyum_baik https://x.com/u/status/905 with unfurled X OGP embed -> skips OGP embed, runs X extractor once!
+    let ogpImageConvertCalls = 0;
+    await processMessage(
+      {
+        author: { bot: false },
+        content: "<@777> senyum_baik https://x.com/u/status/905",
+        client: { user: { id: "777" } },
+        embeds: [
+          {
+            url: "https://x.com/u/status/905",
+            data: { type: "rich" },
+            thumbnail: { url: "https://pbs.twimg.com/media/ogp905.jpg" },
+          },
+        ],
+        reply: async (opts) => {
+          replies.push(opts.files);
+        },
+      },
+      {
+        fetchMediaFromUrl: async () => [
+          {
+            url: "https://video.twimg.com/905.mp4",
+            duration: 5.0,
+            isGif: false,
+            isImage: false,
+          },
+        ],
+        convertImageToGif: async () => {
+          ogpImageConvertCalls++;
+          return linkWithMention;
+        },
+        convertToGif: async () => linkWithMention,
+      }
+    );
+
+    expect(ogpImageConvertCalls).toBe(0);
     expect(replies).toEqual([
-      [{ attachment: linkSingle, name: "kucing_joget.gif" }],
+      [passiveLink],
       [
         { attachment: linkMulti1, name: "kucing_joget-1.gif" },
         { attachment: linkMulti2, name: "kucing_joget-2.gif" },
       ],
       [{ attachment: uploadNamed, name: "kucing_joget.gif" }],
+      [{ attachment: linkWithMention, name: "senyum_baik.gif" }],
     ]);
-    expect(existsSync(linkSingle)).toBe(false);
+    expect(existsSync(passiveLink)).toBe(false);
     expect(existsSync(linkMulti1)).toBe(false);
     expect(existsSync(linkMulti2)).toBe(false);
     expect(existsSync(uploadNamed)).toBe(false);
+    expect(existsSync(linkWithMention)).toBe(false);
   });
 
   test("Sprint 5: renames finished bot GIFs on reply @bot <name> via stream download with zero FFmpeg execution, and ignores bare @bot reply to bot", async () => {
@@ -927,5 +975,177 @@ describe("Bot Message Handler (X + Embed Fixers, TikTok, Instagram, Facebook & @
       [{ attachment: streamedGif, name: "kucing_joget.gif" }],
     ]);
     expect(existsSync(streamedGif)).toBe(false);
+  });
+
+  test("Sprint 5: renames Discord Favorite GIFs, Tenor gifv embeds, Stickers (PNG/APNG/GIF), Forwarded snapshots, and managed bot Role mentions", async () => {
+    const favStreamGif = join(tmpdir(), `fast-gif-fav-stream-${process.pid}.gif`);
+    const tenorConvertedGif = join(tmpdir(), `fast-gif-fav-tenor-${process.pid}.gif`);
+    const stickerGif = join(tmpdir(), `fast-gif-sticker-${process.pid}.gif`);
+    const forwardedGif = join(tmpdir(), `fast-gif-forwarded-${process.pid}.gif`);
+    await Promise.all([
+      writeFile(favStreamGif, "GIF89a_FAV"),
+      writeFile(tenorConvertedGif, "GIF89a_TENOR"),
+      writeFile(stickerGif, "GIF89a_STICKER"),
+      writeFile(forwardedGif, "GIF89a_FWD"),
+    ]);
+
+    const replies: ReplyFile[][] = [];
+    const directStreamUrls: string[] = [];
+    let favFfmpegCalls = 0;
+
+    // 1. Reply <@777> senyum baik to a user's Favorited <=160px Discord CDN GIF (attachments === [])
+    // Uses fresh embed.thumbnail.url & streams directly with ZERO FFmpeg!
+    await processMessage(
+      {
+        author: { bot: false },
+        content: "<@777> senyum baik",
+        client: { user: { id: "777" } },
+        attachments: [],
+        reference: { messageId: "user-fav-1" },
+        fetchReference: async () => ({
+          author: { id: "888" },
+          content: "https://cdn.discordapp.com/attachments/1/2/old.gif?ex=EXPIRED",
+          attachments: [],
+          embeds: [
+            {
+              url: "https://cdn.discordapp.com/attachments/1/2/old.gif?ex=EXPIRED",
+              data: { type: "image" },
+              thumbnail: {
+                url: "https://cdn.discordapp.com/attachments/1/2/old.gif?ex=FRESH",
+                width: 160,
+                height: 160,
+              },
+            },
+          ],
+        }),
+        reply: async (opts) => {
+          replies.push(opts.files);
+        },
+      },
+      {
+        downloadDirectGif: async (url) => {
+          directStreamUrls.push(url);
+          return { status: "ok", path: favStreamGif };
+        },
+        resizeGif: async () => {
+          favFfmpegCalls++;
+          return favStreamGif;
+        },
+      }
+    );
+
+    expect(favFfmpegCalls).toBe(0);
+    expect(directStreamUrls).toEqual([
+      "https://cdn.discordapp.com/attachments/1/2/old.gif?ex=FRESH",
+    ]);
+
+    // 2. Reply via managed bot Role <@&999001> senyum baik to a Tenor gifv Favorite GIF -> converts MP4 to senyum_baik.gif!
+    await processMessage(
+      {
+        author: { bot: false },
+        content: "<@&999001> senyum baik",
+        client: { user: { id: "777" } },
+        mentions: {
+          roles: [{ tags: { botId: "777" } }],
+        },
+        attachments: [],
+        reference: { messageId: "user-tenor-1" },
+        fetchReference: async () => ({
+          author: { id: "888" },
+          content: "https://tenor.com/view/senyum-baik-123",
+          attachments: [],
+          embeds: [
+            {
+              url: "https://tenor.com/view/senyum-baik-123",
+              data: { type: "gifv" },
+              video: { url: "https://media.tenor.com/abcAAAPo/senyum.mp4" },
+              thumbnail: { url: "https://media.tenor.com/abcAAAAe/senyum.png" },
+            },
+          ],
+        }),
+        reply: async (opts) => {
+          replies.push(opts.files);
+        },
+      },
+      {
+        getVideoDuration: async () => 3.2,
+        convertToGif: async () => tenorConvertedGif,
+      }
+    );
+
+    // 3. Reply <@777> senyum baik to an APNG Discord Sticker (attachments === [], stickers has format=2)
+    const resizedStickerUrls: string[] = [];
+    await processMessage(
+      {
+        author: { bot: false },
+        content: "<@777> senyum baik",
+        client: { user: { id: "777" } },
+        attachments: [],
+        reference: { messageId: "user-sticker-1" },
+        fetchReference: async () => ({
+          author: { id: "888" },
+          content: "",
+          attachments: [],
+          stickers: [
+            { url: "https://cdn.discordapp.com/stickers/555111.png", format: 2 },
+          ],
+        }),
+        reply: async (opts) => {
+          replies.push(opts.files);
+        },
+      },
+      {
+        resizeGif: async (url) => {
+          resizedStickerUrls.push(url);
+          return stickerGif;
+        },
+      }
+    );
+    expect(resizedStickerUrls).toEqual(["https://cdn.discordapp.com/stickers/555111.png"]);
+
+    // 4. Reply <@777> senyum baik to a Forwarded message (messageSnapshots)
+    await processMessage(
+      {
+        author: { bot: false },
+        content: "<@777> senyum baik",
+        client: { user: { id: "777" } },
+        attachments: [],
+        reference: { messageId: "user-fwd-1" },
+        fetchReference: async () => ({
+          author: { id: "888" },
+          content: "",
+          attachments: [],
+          messageSnapshots: [
+            {
+              content: "",
+              attachments: [
+                {
+                  url: "https://cdn.discordapp.com/attachments/1/2/fwd.png",
+                  contentType: "image/png",
+                  size: 120 * 1024,
+                },
+              ],
+            },
+          ],
+        }),
+        reply: async (opts) => {
+          replies.push(opts.files);
+        },
+      },
+      {
+        convertImageToGif: async () => forwardedGif,
+      }
+    );
+
+    expect(replies).toEqual([
+      [{ attachment: favStreamGif, name: "senyum_baik.gif" }],
+      [{ attachment: tenorConvertedGif, name: "senyum_baik.gif" }],
+      [{ attachment: stickerGif, name: "senyum_baik.gif" }],
+      [{ attachment: forwardedGif, name: "senyum_baik.gif" }],
+    ]);
+    expect(existsSync(favStreamGif)).toBe(false);
+    expect(existsSync(tenorConvertedGif)).toBe(false);
+    expect(existsSync(stickerGif)).toBe(false);
+    expect(existsSync(forwardedGif)).toBe(false);
   });
 });

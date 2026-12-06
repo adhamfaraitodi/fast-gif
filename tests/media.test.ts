@@ -5,7 +5,9 @@ import {
   MAX_UPLOAD_BYTES,
   MAX_UPLOAD_DURATION_SECONDS,
   extractBotGifMedia,
+  extractEmbeddedMedia,
   extractGifName,
+  extractStickerMedia,
   extractSupportedUrls,
   extractTwitterStatusId,
   extractTwitterUrls,
@@ -262,7 +264,7 @@ describe("User Uploaded Attachment Extraction (Max 4 Media Items, <= 4 MB Each)"
   });
 });
 
-describe("Sprint 5: Custom GIF Naming (-rn & @bot) & Bot GIF Stream Extraction", () => {
+describe("Sprint 5: Custom GIF Naming (@bot), Bot GIF Stream, Stickers & Favorite Embeds", () => {
   test("sanitizeGifName normalizes spaces & symbols, strips .gif suffix & traversal, caps at 64 chars, and rejects empty names", () => {
     expect(MAX_GIF_NAME_LENGTH).toBe(64);
     expect(sanitizeGifName("kucing_joget")).toBe("kucing_joget");
@@ -276,37 +278,19 @@ describe("Sprint 5: Custom GIF Naming (-rn & @bot) & Bot GIF Stream Extraction",
     expect(sanitizeGifName("!!!???")).toBeNull();
   });
 
-  test("extractGifName parses -rn flag on link messages while ignoring URLs with -rn, plain chat, and dangling -rn", () => {
-    expect(extractGifName("https://x.com/u/status/1 -rn kucing_joget")).toBe("kucing_joget");
-    expect(extractGifName("https://cunnyx.com/u/status/1 -rn kucing joget")).toBe("kucing_joget");
-    expect(extractGifName('-rn "kucing joget" https://fixupx.com/u/status/1')).toBe(
-      "kucing_joget"
-    );
-    expect(extractGifName("cek ini https://x.com/u/status/1 -rn goku_ssj.gif")).toBe("goku_ssj");
-
-    // Plain chat without -rn -> null (keeps default UUID filename)
-    expect(extractGifName("cek video lucu ini https://x.com/u/status/1")).toBeNull();
-    // -rn inside URL path/query must NOT trigger rename
-    expect(
-      extractGifName("https://www.instagram.com/reel/C9t-rn_vix-/ https://x.com/u/status/1?a=1-rn2")
-    ).toBeNull();
-    // Dangling -rn with no name -> null
-    expect(extractGifName("https://x.com/u/status/1 -rn")).toBeNull();
-    expect(extractGifName("https://x.com/u/status/1 -rn   ")).toBeNull();
-  });
-
-  test("extractGifName with allowBareText=true parses @bot <name> for uploads & bot-reply renames", () => {
-    expect(extractGifName("<@777> kucing_joget", true)).toBe("kucing_joget");
-    expect(extractGifName("<@!777> kucing joget.gif", true)).toBe("kucing_joget");
-    expect(extractGifName("<@777> -rn kucing_joget", true)).toBe("kucing_joget");
-    expect(extractGifName("<@777> kucing_joget https://x.com/u/status/1", true)).toBe(
+  test("extractGifName parses @bot <name> & <@&roleId> <name>, strips URLs/mentions, and returns null on bare mentions", () => {
+    expect(extractGifName("<@777> kucing_joget")).toBe("kucing_joget");
+    expect(extractGifName("<@!777> kucing joget.gif")).toBe("kucing_joget");
+    expect(extractGifName("<@&999001> senyum baik")).toBe("senyum_baik");
+    expect(extractGifName('<@777> "kucing joget"\nbaris kedua')).toBe("kucing_joget");
+    expect(extractGifName("<@777> kucing_joget ||https://x.com/u/status/1||")).toBe(
       "kucing_joget"
     );
 
-    // Bare mention or dangling -rn -> null
-    expect(extractGifName("<@777>", true)).toBeNull();
-    expect(extractGifName("  <@!777>   ", true)).toBeNull();
-    expect(extractGifName("<@777> -rn", true)).toBeNull();
+    // Bare mention or mention + URL only -> null
+    expect(extractGifName("<@777>")).toBeNull();
+    expect(extractGifName("  <@!777>   ")).toBeNull();
+    expect(extractGifName("<@777> https://x.com/u/status/1")).toBeNull();
   });
 
   test("extractBotGifMedia selects valid HTTP .gif attachments <= 10 MB with direct gifUrl pass-through", () => {
@@ -353,6 +337,140 @@ describe("Sprint 5: Custom GIF Naming (-rn & @bot) & Bot GIF Stream Extraction",
         url: "https://cdn.discordapp.com/attachments/1/blob",
         gifUrl: "https://cdn.discordapp.com/attachments/1/blob",
         isGif: true,
+        isImage: false,
+      },
+    ]);
+  });
+
+  test("extractStickerMedia handles PNG (1), APNG (2), and GIF (4) stickers while skipping Lottie (3)", () => {
+    expect(
+      extractStickerMedia([
+        { url: "https://cdn.discordapp.com/stickers/101.png", format: 1 },
+        { url: "https://cdn.discordapp.com/stickers/102.png", format: 2 },
+        { url: "https://cdn.discordapp.com/stickers/103.json", format: 3 },
+        { url: "https://media.discordapp.net/stickers/104.gif", format: 4 },
+        { url: "file:///tmp/bad.png", format: 1 },
+      ])
+    ).toEqual([
+      { url: "https://cdn.discordapp.com/stickers/101.png", isGif: false, isImage: true },
+      { url: "https://cdn.discordapp.com/stickers/102.png", isGif: true, isImage: false },
+      { url: "https://media.discordapp.net/stickers/104.gif", isGif: true, isImage: false },
+    ]);
+  });
+
+  test("extractEmbeddedMedia resolves Discord Favorite GIF embeds (preferring refreshed URLs & zero-FFmpeg <=160px), Tenor gifv embeds, and content fallbacks", () => {
+    // 1. Favorited <=160px Discord CDN GIF: uses freshly signed embed.thumbnail.url + direct gifUrl (zero FFmpeg!)
+    expect(
+      extractEmbeddedMedia(
+        [
+          {
+            url: "https://cdn.discordapp.com/attachments/1/2/senyum.gif?ex=EXPIRED",
+            data: { type: "image" },
+            thumbnail: {
+              url: "https://cdn.discordapp.com/attachments/1/2/senyum.gif?ex=FRESH",
+              proxyURL: "https://media.discordapp.net/attachments/1/2/senyum.gif?ex=FRESH",
+              width: 160,
+              height: 160,
+            },
+          },
+        ],
+        "https://cdn.discordapp.com/attachments/1/2/senyum.gif?ex=EXPIRED"
+      )
+    ).toEqual([
+      {
+        url: "https://cdn.discordapp.com/attachments/1/2/senyum.gif?ex=FRESH",
+        gifUrl: "https://cdn.discordapp.com/attachments/1/2/senyum.gif?ex=FRESH",
+        isGif: true,
+        isImage: false,
+      },
+    ]);
+
+    // 2. Favorited >160px GIF + Tenor gifv MP4 + static image embed (while skipping YouTube iframe & X OGP embeds)
+    expect(
+      extractEmbeddedMedia([
+        {
+          url: "https://x.com/u/status/123",
+          data: { type: "rich" },
+          image: { url: "https://pbs.twimg.com/media/skip_x_ogp.jpg" },
+        },
+        {
+          url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+          data: { type: "video" },
+          video: { url: "https://www.youtube.com/embed/dQw4w9WgXcQ" },
+        },
+        {
+          url: "https://tenor.com/view/senyum-baik-123",
+          data: { type: "gifv" },
+          video: {
+            url: "https://media.tenor.com/abcAAAPo/senyum.mp4",
+            proxyURL: "https://images-ext-1.discordapp.net/external/abc/senyum.mp4",
+          },
+          thumbnail: { url: "https://media.tenor.com/abcAAAAe/senyum.png" },
+        },
+        {
+          url: "https://cdn.discordapp.com/attachments/1/2/big480.gif?ex=FRESH",
+          data: { type: "image" },
+          thumbnail: {
+            url: "https://cdn.discordapp.com/attachments/1/2/big480.gif?ex=FRESH",
+            width: 480,
+            height: 480,
+          },
+        },
+        {
+          data: { type: "image" },
+          image: { url: "https://cdn.discordapp.com/attachments/1/2/pic.png?ex=FRESH" },
+        },
+      ])
+    ).toEqual([
+      {
+        url: "https://media.tenor.com/abcAAAPo/senyum.mp4",
+        isGif: false,
+        isImage: false,
+      },
+      {
+        url: "https://cdn.discordapp.com/attachments/1/2/big480.gif?ex=FRESH",
+        isGif: true,
+        isImage: false,
+      },
+      {
+        url: "https://cdn.discordapp.com/attachments/1/2/pic.png?ex=FRESH",
+        isGif: false,
+        isImage: true,
+      },
+    ]);
+
+    // 3. Fallback when embeds === [] (unfurl pending): extracts direct CDN / media URLs from content, skipping X/TikTok
+    expect(
+      extractEmbeddedMedia(
+        [],
+        [
+          "https://cdn.discordapp.com/attachments/1/2/fast-gif-a1b2c3d4.gif?ex=1",
+          "https://media.discordapp.net/attachments/1/2/other.webp?width=320",
+          "https://cdn.discordapp.com/attachments/1/2/static.jpg?ex=1",
+          "https://cdn.discordapp.com/attachments/1/2/clip.mp4?ex=1",
+          "https://x.com/u/status/999",
+        ].join(" ")
+      )
+    ).toEqual([
+      {
+        url: "https://cdn.discordapp.com/attachments/1/2/fast-gif-a1b2c3d4.gif?ex=1",
+        gifUrl: "https://cdn.discordapp.com/attachments/1/2/fast-gif-a1b2c3d4.gif?ex=1",
+        isGif: true,
+        isImage: false,
+      },
+      {
+        url: "https://media.discordapp.net/attachments/1/2/other.webp?width=320",
+        isGif: true,
+        isImage: false,
+      },
+      {
+        url: "https://cdn.discordapp.com/attachments/1/2/static.jpg?ex=1",
+        isGif: false,
+        isImage: true,
+      },
+      {
+        url: "https://cdn.discordapp.com/attachments/1/2/clip.mp4?ex=1",
+        isGif: false,
         isImage: false,
       },
     ]);

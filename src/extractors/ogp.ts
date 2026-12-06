@@ -6,6 +6,8 @@ export interface OgpMediaItem {
   slideKey?: string;
 }
 
+const STATIC_IMAGE_PATH_REGEX = /\.(?:jpe?g|png|webp|bmp|avif)$/i;
+
 /**
  * Parses Open Graph / Twitter Card media `<meta>` tags from embed-fixer HTML
  * (shared by InstaFix and Facebed). Decodes `&amp;` entities and drops poster
@@ -77,7 +79,8 @@ export async function resolveMediaRedirect(
       const target = new URL(loc, candidateUrl);
       if (
         isHttpUrl(target.toString()) &&
-        !blockedHostPattern.test(target.hostname)
+        !blockedHostPattern.test(target.hostname) &&
+        !(expectVideoStream && STATIC_IMAGE_PATH_REGEX.test(target.pathname))
       ) {
         return target.toString();
       }

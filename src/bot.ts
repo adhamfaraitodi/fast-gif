@@ -1,17 +1,21 @@
 import { Client, Events, GatewayIntentBits, Options } from "discord.js";
 import {
+  type EmbedLike,
   MAX_FILES_PER_REPLY,
   MAX_GIF_BYTES,
   MAX_INPUT_DURATION_SECONDS,
   MAX_UPLOAD_DURATION_SECONDS,
   type TwitterMedia,
   type UploadedAttachment,
+  type UploadedSticker,
   cleanupFile,
   convertImageToGif,
   convertToGif,
   downloadDirectGif,
   extractBotGifMedia,
+  extractEmbeddedMedia,
   extractGifName,
+  extractStickerMedia,
   extractSupportedUrls,
   extractTwitterStatusId,
   extractUploadedMedia,
@@ -24,20 +28,35 @@ import {
 
 export type ReplyFile = string | { attachment: string; name: string };
 
-export interface AttachmentCollection {
-  values(): Iterable<UploadedAttachment>;
+export interface ValueCollection<T> {
+  values(): Iterable<T>;
 }
 
-export interface IncomingMessage {
+export type AttachmentCollection = ValueCollection<UploadedAttachment>;
+
+export interface MentionedRole {
+  tags?: { botId?: string } | null;
+}
+
+export interface MessageMediaSource {
+  content?: string | null;
+  attachments?: AttachmentCollection | null;
+  stickers?: ValueCollection<UploadedSticker> | null;
+  embeds?: Iterable<EmbedLike> | null;
+  messageSnapshots?: ValueCollection<MessageMediaSource> | null;
+}
+
+export interface ReferencedMessage extends MessageMediaSource {
+  author?: { id?: string } | null;
+}
+
+export interface IncomingMessage extends MessageMediaSource {
   author: { bot: boolean };
   content: string;
   client?: { user?: { id: string } | null };
-  attachments?: AttachmentCollection;
+  mentions?: { roles?: ValueCollection<MentionedRole> | null } | null;
   reference?: { messageId?: string } | null;
-  fetchReference?: () => Promise<{
-    author?: { id?: string } | null;
-    attachments?: AttachmentCollection;
-  }>;
+  fetchReference?: () => Promise<ReferencedMessage>;
   reply: (options: {
     files: ReplyFile[];
     allowedMentions?: { repliedUser: boolean };
@@ -54,13 +73,47 @@ export interface PipelineDeps {
   resizeGif?: typeof resizeGif;
 }
 
-// Check raw <@id> / <@!id> in text so replying to the bot never triggers by accident
+// Check raw <@id> / <@!id> or managed bot role <@&roleId> in text so replying never triggers by accident
 export function isBotMentioned(
   content: string,
-  botId: string | null | undefined
+  botId: string | null | undefined,
+  roles?: Iterable<MentionedRole> | null
 ): boolean {
   if (!botId) return false;
-  return content.includes(`<@${botId}>`) || content.includes(`<@!${botId}>`);
+  if (content.includes(`<@${botId}>`) || content.includes(`<@!${botId}>`)) {
+    return true;
+  }
+  if (roles && content.includes("<@&")) {
+    for (const role of roles) {
+      if (role.tags?.botId === botId) return true;
+    }
+  }
+  return false;
+}
+
+function extractUserMessageMedia(
+  msg: MessageMediaSource,
+  allowEmbedded = true
+): TwitterMedia[] {
+  const fromAttachments = extractUploadedMedia(msg.attachments?.values() ?? []);
+  if (fromAttachments.length > 0) return fromAttachments;
+
+  const fromStickers = extractStickerMedia(msg.stickers?.values() ?? []);
+  if (fromStickers.length > 0) return fromStickers;
+
+  if (allowEmbedded) {
+    const fromEmbeds = extractEmbeddedMedia(msg.embeds ?? [], msg.content ?? "");
+    if (fromEmbeds.length > 0) return fromEmbeds;
+  }
+
+  if (msg.messageSnapshots) {
+    for (const snapshot of msg.messageSnapshots.values()) {
+      const fromSnapshot = extractUserMessageMedia(snapshot, true);
+      if (fromSnapshot.length > 0) return fromSnapshot;
+    }
+  }
+
+  return [];
 }
 
 export function formatReplyFiles(
@@ -127,7 +180,7 @@ async function processAndReplyMedia(
     const results = await Promise.all(
       mediaList.map(async (media): Promise<string | null> => {
         try {
-          // Direct GIF pass-through (X GIFs & post-GIF bot reply rename <= 10 MB)
+          // Direct GIF pass-through (X GIFs, bot GIFs & <=160px Discord Favorite GIFs <= 10 MB)
           if (media.isGif && media.gifUrl) {
             const direct = await fetchDirectGif(media.gifUrl);
             if (direct.status === "ok") {
@@ -142,7 +195,7 @@ async function processAndReplyMedia(
               return null;
             }
           } else if (media.isGif) {
-            // User-uploaded GIFs: downscale to max 160px while preserving animation & transparency
+            // User-uploaded / Sticker / >160px GIFs & WebPs: downscale to max 160px
             const path = await makeResizedGif(media.url);
             createdFiles.push(path);
             return path;
@@ -200,13 +253,16 @@ export async function processMessage(
   if (message.author.bot) return;
 
   const botId = message.client?.user?.id;
-  const mentioned = isBotMentioned(message.content, botId);
+  const mentioned = isBotMentioned(
+    message.content,
+    botId,
+    message.content.includes("<@&") ? message.mentions?.roles?.values() : null
+  );
+  const customGifName = mentioned ? extractGifName(message.content) : null;
+  const urls = extractSupportedUrls(message.content);
 
   if (mentioned) {
-    const uploadGifName = extractGifName(message.content, true);
-    let uploadedMedia = extractUploadedMedia(
-      message.attachments?.values() ?? []
-    );
+    let uploadedMedia = extractUserMessageMedia(message, urls.length === 0);
     let sourceLabel = "user upload";
 
     if (
@@ -217,16 +273,14 @@ export async function processMessage(
       try {
         const refMsg = await message.fetchReference();
         if (botId && refMsg.author?.id === botId) {
-          if (uploadGifName) {
+          if (customGifName) {
             uploadedMedia = extractBotGifMedia(
               refMsg.attachments?.values() ?? []
             );
             sourceLabel = "bot gif rename";
           }
         } else {
-          uploadedMedia = extractUploadedMedia(
-            refMsg.attachments?.values() ?? []
-          );
+          uploadedMedia = extractUserMessageMedia(refMsg, true);
         }
       } catch {
         // Replied message deleted or inaccessible
@@ -240,15 +294,13 @@ export async function processMessage(
         message,
         deps,
         sourceLabel,
-        uploadGifName
+        customGifName
       );
     }
   }
 
-  const urls = extractSupportedUrls(message.content);
   if (urls.length === 0) return;
 
-  const linkGifName = extractGifName(message.content, mentioned);
   const resolveMedia =
     deps.fetchMediaFromUrl ?? deps.fetchTwitterMedia ?? fetchMediaFromUrl;
 
@@ -268,7 +320,7 @@ export async function processMessage(
         message,
         deps,
         url,
-        linkGifName
+        customGifName
       );
     } catch (error) {
       console.error(`[fast-gif] Failed processing ${url}:`, error);

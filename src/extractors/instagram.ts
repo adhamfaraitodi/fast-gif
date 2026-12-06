@@ -88,6 +88,7 @@ export async function fetchInstagramMedia(
 
   // /p/{code}: inspect InstaFix OGP tags (single photo, multi-slide carousel, & video posts)
   const postBases = [...new Set([primaryBase, fallbackBase])];
+  let sawUnresolvedVideo = false;
   for (const base of postBases) {
     try {
       const res = await fetch(`${base}/p/${target.code}`, {
@@ -122,7 +123,10 @@ export async function fetchInstagramMedia(
                   !item.isImage
                 )
               : item.url;
-          if (!finalUrl) return null;
+          if (!finalUrl) {
+            if (!item.isImage) sawUnresolvedVideo = true;
+            return null;
+          }
           return { url: finalUrl, isGif: false, isImage: item.isImage };
         })
       );
@@ -130,6 +134,17 @@ export async function fetchInstagramMedia(
       if (valid.length > 0) return valid;
     } catch {
       // Try next fallback base
+    }
+  }
+
+  if (sawUnresolvedVideo) {
+    const directVideo = await resolveMediaRedirect(
+      `${directBase}/reel/${target.code}`,
+      IG_BLOCKED_HOST_REGEX,
+      true
+    );
+    if (directVideo) {
+      return [{ url: directVideo, isGif: false, isImage: false }];
     }
   }
 

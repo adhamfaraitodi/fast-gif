@@ -7,9 +7,8 @@ const TWITTER_URL_REGEX =
 const SUPPORTED_URL_REGEX =
   /https?:\/\/(?:(?:[a-z0-9-]+\.)?(?:x|fixupx|cunnyx|fixvx)\.com\/|(?:(?:www|vm|vt|m)\.)?tiktok\.com\/|(?:www\.|m\.)?instagram\.com\/(?:(?:share\/)?(?:reels?|p)\/|[A-Za-z0-9._]+\/(?:reels?|p)\/)|(?:(?:www|m|web)\.)?facebook\.com\/(?:share\/|reels?\/|watch(?:\/|\?)|photo(?:\.php|\/|\?)|[A-Za-z0-9._-]+\/(?:videos|posts)\/)|fb\.watch\/)[^\s<>)"'|]+/gi;
 
+const ANY_HTTP_URL_REGEX = /https?:\/\/[^\s<>)"'|]+/gi;
 const TWITTER_STATUS_PATH_REGEX = /\/status(?:es)?\/(\d+)/i;
-const RENAME_FLAG_REGEX = /(?:^|\s)-rn(?:\s|$)/i;
-const RENAME_VALUE_REGEX = /(?:^|\s)-rn\s+(?:"([^"]+)"|'([^']+)'|([^\r\n]+))/i;
 
 export const MAX_INPUT_DURATION_SECONDS = 25;
 export const MAX_UPLOAD_DURATION_SECONDS = 20;
@@ -49,6 +48,26 @@ export interface UploadedAttachment {
   name?: string | null;
   size?: number;
   duration?: number | null;
+}
+
+export interface UploadedSticker {
+  url: string;
+  format: number; // 1 = PNG, 2 = APNG, 3 = Lottie, 4 = GIF
+}
+
+export interface EmbedAssetLike {
+  url?: string | null;
+  proxyURL?: string | null;
+  width?: number | null;
+  height?: number | null;
+}
+
+export interface EmbedLike {
+  url?: string | null;
+  data?: { type?: string | null } | null;
+  image?: EmbedAssetLike | null;
+  thumbnail?: EmbedAssetLike | null;
+  video?: EmbedAssetLike | null;
 }
 
 export interface MediaEndpoints {
@@ -117,22 +136,11 @@ export function sanitizeGifName(raw: string): string | null {
   return slug.length > 0 ? slug : null;
 }
 
-export function extractGifName(
-  content: string,
-  allowBareText = false
-): string | null {
+export function extractGifName(content: string): string | null {
   const cleaned = content
     .replace(/https?:\/\/\S+/gi, " ")
     .replace(/<(?:@!?|@&|#)\d+>/g, " ")
     .replace(/\|\|/g, " ");
-
-  if (RENAME_FLAG_REGEX.test(cleaned)) {
-    const match = cleaned.match(RENAME_VALUE_REGEX);
-    const rawValue = match?.[1] ?? match?.[2] ?? match?.[3];
-    return rawValue ? sanitizeGifName(rawValue) : null;
-  }
-
-  if (!allowBareText) return null;
   const firstLine = cleaned.trim().split(/\r?\n/)[0] ?? "";
   return firstLine ? sanitizeGifName(firstLine) : null;
 }
@@ -241,6 +249,131 @@ export function extractBotGifMedia(
         isGif: true,
         isImage: false,
       });
+    }
+  }
+
+  return results;
+}
+
+export function extractStickerMedia(
+  stickers: Iterable<UploadedSticker>,
+  maxItems = MAX_UPLOAD_ATTACHMENTS
+): TwitterMedia[] {
+  const results: TwitterMedia[] = [];
+
+  for (const sticker of stickers) {
+    if (results.length >= maxItems) break;
+    if (!isHttpUrl(sticker.url)) continue;
+
+    if (sticker.format === 1) {
+      // StickerFormatType.PNG (static PNG)
+      results.push({ url: sticker.url, isGif: false, isImage: true });
+    } else if (sticker.format === 2 || sticker.format === 4) {
+      // StickerFormatType.APNG or StickerFormatType.GIF -> animated 160px GIF via resizeGif
+      results.push({ url: sticker.url, isGif: true, isImage: false });
+    }
+  }
+
+  return results;
+}
+
+function classifyDirectMediaUrl(
+  rawUrl: string,
+  width?: number | null,
+  defaultToImage = false
+): TwitterMedia | null {
+  try {
+    const parsed = new URL(rawUrl);
+    const host = parsed.hostname.toLowerCase();
+    const pathname = parsed.pathname.toLowerCase();
+    const formatParam = parsed.searchParams.get("format")?.toLowerCase();
+
+    if (formatParam === "webp" || pathname.endsWith(".webp")) {
+      return { url: rawUrl, isGif: true, isImage: false };
+    }
+
+    if (pathname.endsWith(".gif")) {
+      const isCompactCdnGif =
+        host === "cdn.discordapp.com" &&
+        ((typeof width === "number" && width > 0 && width <= MAX_GIF_WIDTH) ||
+          /\/fast-gif-[^/]+\.gif$/i.test(pathname));
+      return isCompactCdnGif
+        ? { url: rawUrl, gifUrl: rawUrl, isGif: true, isImage: false }
+        : { url: rawUrl, isGif: true, isImage: false };
+    }
+
+    if (/\.(?:mp4|mov|webm|mkv|avi|m4v)$/.test(pathname)) {
+      return { url: rawUrl, isGif: false, isImage: false };
+    }
+
+    if (/\.(?:jpe?g|png|bmp)$/.test(pathname) || defaultToImage) {
+      return { url: rawUrl, isGif: false, isImage: true };
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+export function extractEmbeddedMedia(
+  embeds: Iterable<EmbedLike>,
+  content = "",
+  maxItems = MAX_UPLOAD_ATTACHMENTS
+): TwitterMedia[] {
+  const results: TwitterMedia[] = [];
+  const seen = new Set<string>();
+
+  const pushUnique = (item: TwitterMedia | null): void => {
+    if (!item || seen.has(item.url) || results.length >= maxItems) return;
+    seen.add(item.url);
+    results.push(item);
+  };
+
+  for (const embed of embeds) {
+    if (results.length >= maxItems) break;
+    if (isHttpUrl(embed.url) && extractSupportedUrls(embed.url).length > 0) {
+      continue;
+    }
+
+    const videoUrl = isHttpUrl(embed.video?.url)
+      ? embed.video.url
+      : isHttpUrl(embed.video?.proxyURL)
+        ? embed.video.proxyURL
+        : null;
+    if (videoUrl) {
+      const embedType = embed.data?.type?.toLowerCase();
+      const isDirectVideo =
+        embedType === "gifv" ||
+        isHttpUrl(embed.video?.proxyURL) ||
+        /\.(?:mp4|mov|webm|m4v|gif)(?:$|[?#])/i.test(videoUrl);
+      if (isDirectVideo) {
+        pushUnique(
+          classifyDirectMediaUrl(videoUrl, embed.video?.width) ?? {
+            url: videoUrl,
+            isGif: false,
+            isImage: false,
+          }
+        );
+        continue;
+      }
+    }
+
+    const asset = embed.image ?? embed.thumbnail;
+    const assetUrl = isHttpUrl(asset?.url)
+      ? asset.url
+      : isHttpUrl(asset?.proxyURL)
+        ? asset.proxyURL
+        : null;
+    if (assetUrl) {
+      pushUnique(classifyDirectMediaUrl(assetUrl, asset?.width, true));
+    }
+  }
+
+  if (results.length === 0 && content.includes("://")) {
+    for (const url of extractUrlsByRegex(content, ANY_HTTP_URL_REGEX)) {
+      if (results.length >= maxItems) break;
+      if (extractSupportedUrls(url).length > 0) continue;
+      pushUnique(classifyDirectMediaUrl(url));
     }
   }
 

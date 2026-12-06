@@ -2,6 +2,7 @@ import { unlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  DISCORD_CRAWLER_UA,
   type DirectGifResult,
   FFMPEG_CONCURRENCY,
   FFMPEG_THREADS,
@@ -11,6 +12,7 @@ import {
   MAX_GIF_DURATION_SECONDS,
   MAX_GIF_WIDTH,
   USER_AGENT,
+  isHttpUrl,
 } from "./media";
 
 /** Runs at most `max` async tasks at once; the rest wait in FIFO order. */
@@ -58,6 +60,10 @@ function tempGifPath(): string {
   return join(tmpdir(), `fast-gif-${crypto.randomUUID()}.gif`);
 }
 
+function httpInputArgs(urlOrPath: string): string[] {
+  return isHttpUrl(urlOrPath) ? ["-user_agent", DISCORD_CRAWLER_UA] : [];
+}
+
 function runFfmpeg(
   args: string[],
   outputPath: string,
@@ -94,6 +100,7 @@ export async function convertToGif(
   // -t placed before -i trims input stream read to the first 8 seconds
   return runFfmpeg(
     [
+      ...httpInputArgs(inputUrlOrPath),
       "-t",
       String(MAX_GIF_DURATION_SECONDS),
       "-i",
@@ -118,7 +125,15 @@ export async function convertImageToGif(
     `[s1][p]paletteuse=dither=bayer:bayer_scale=5`;
 
   return runFfmpeg(
-    ["-i", inputUrlOrPath, "-filter_complex", complexFilter, "-frames:v", "1"],
+    [
+      ...httpInputArgs(inputUrlOrPath),
+      "-i",
+      inputUrlOrPath,
+      "-filter_complex",
+      complexFilter,
+      "-frames:v",
+      "1",
+    ],
     outputPath,
     "ffmpeg image convert failed"
   );
@@ -134,7 +149,15 @@ export async function resizeGif(
     `[s1][p]paletteuse=dither=bayer:bayer_scale=5:alpha_threshold=128`;
 
   return runFfmpeg(
-    ["-i", inputUrlOrPath, "-filter_complex", complexFilter, "-loop", "0"],
+    [
+      ...httpInputArgs(inputUrlOrPath),
+      "-i",
+      inputUrlOrPath,
+      "-filter_complex",
+      complexFilter,
+      "-loop",
+      "0",
+    ],
     outputPath,
     "ffmpeg gif resize failed"
   );
@@ -147,6 +170,7 @@ export async function getVideoDuration(mediaUrlOrPath: string): Promise<number> 
         "ffprobe",
         "-v",
         "error",
+        ...httpInputArgs(mediaUrlOrPath),
         "-show_entries",
         "format=duration",
         "-of",
