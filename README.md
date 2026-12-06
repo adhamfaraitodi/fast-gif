@@ -11,7 +11,7 @@ Discord bot (Bun + `discord.js` + FFmpeg) that passively converts **X & Embed Fi
   - **Videos (`<= 20s`)** -> auto-trimmed to `8s` `160px` GIF.
 - **Custom GIF Naming & Instant Post-GIF Rename (`-rn` & `@bot <name>`)**:
   - **Before conversion**: Add `-rn kucing_joget` (or `-rn "kucing joget"`) to any supported link, or upload/reply to user media with `@bot kucing_joget`, to name the output `kucing_joget.gif` (or `kucing_joget-1.gif`, `kucing_joget-2.gif` for multi-asset posts) so it is searchable inside Discord ⭐ **Favorites**.
-  - **After GIF is generated**: Reply to the bot's own GIF message with `@bot kucing_joget` — the bot streams the finished `.gif` (`~10–200 KB`, **zero FFmpeg/ffprobe re-encoding**) and re-uploads it as `kucing_joget.gif` while keeping the original message intact.
+  - **After GIF is generated**: Reply to the bot's own GIF message with `@bot kucing_joget` — the bot streams the finished `.gif` (`~10–200 KB`, **z@ero FFmpeg/ffprobe re-encoding**) and re-uploads it as `kucing_joget.gif` while keeping the original message intact.
 - **Railway RAM Guard, Graceful Shutdown & Batching**: Zero-cache `discord.js` client (`Options.cacheWithLimits`), instant `SIGTERM`/`SIGINT` gateway disconnect (`client.destroy()` to prevent duplicate replies during Railway rolling deploys), global `ffmpeg` + `ffprobe` concurrency cap (`FFMPEG_CONCURRENCY = 2`, `-threads 1`, `60s`/`20s` kill timeouts), `://` plain-chat short-circuit, `<= 10 MB` / `<= 10-file` reply batching, and deterministic temp-file cleanup.
 
 ## Sprint Changelog
