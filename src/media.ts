@@ -13,6 +13,7 @@ const FX_GIF_URL_REGEX =
 
 const ANY_HTTP_URL_REGEX = /https?:\/\/[^\s<>)"'|]+/gi;
 const TWITTER_STATUS_PATH_REGEX = /\/status(?:es)?\/(\d+)/i;
+const GIF_SIZE_FLAG_REGEX = /(?:^|\s)-(s|m|l|full)(?=\s|$)/gi;
 
 export const MAX_INPUT_DURATION_SECONDS = 25;
 export const MAX_UPLOAD_DURATION_SECONDS = 20;
@@ -20,7 +21,16 @@ export const MAX_UPLOAD_ATTACHMENTS = 4;
 export const MAX_UPLOAD_BYTES = 4 * 1024 * 1024; // 4 MB per user-uploaded asset
 export const MAX_GIF_DURATION_SECONDS = 8;
 export const MAX_GIF_WIDTH = 160;
+export const GIF_SIZE_PRESETS = {
+  s: 160,
+  m: 256,
+  l: 320,
+  full: null,
+} as const;
+export type GifSizePreset = keyof typeof GIF_SIZE_PRESETS;
+export type GifMaxWidth = number | null;
 export const MAX_GIF_BYTES = 10 * 1024 * 1024; // 10 MB Discord attachment limit
+export const MAX_VIDEO_GIF_BYTES = 6 * 1024 * 1024; // 6 MB video GIF output hardening
 export const MAX_GIF_NAME_LENGTH = 64;
 export const MAX_FILES_PER_REPLY = 10;
 export const TIKTOK_TIMEOUT_MS = 20_000;
@@ -37,6 +47,13 @@ export const DISCORD_CRAWLER_UA =
   "Mozilla/5.0 (compatible; Discordbot/2.0; +https://discordapp.com)";
 export const FB_CRAWLER_UA =
   "facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)";
+
+export interface ParsedGifCommand {
+  name: string | null;
+  size: GifSizePreset;
+  maxWidth: GifMaxWidth;
+  hasExplicitSize: boolean;
+}
 
 export interface TwitterMedia {
   url: string;
@@ -148,13 +165,34 @@ export function sanitizeGifName(raw: string): string | null {
   return slug.length > 0 ? slug : null;
 }
 
-export function extractGifName(content: string): string | null {
+export function parseGifCommand(content: string): ParsedGifCommand {
   const cleaned = content
     .replace(/https?:\/\/\S+/gi, " ")
     .replace(/<(?:@!?|@&|#)\d+>/g, " ")
     .replace(/\|\|/g, " ");
   const firstLine = cleaned.trim().split(/\r?\n/)[0] ?? "";
-  return firstLine ? sanitizeGifName(firstLine) : null;
+
+  let size: GifSizePreset = "s";
+  let hasExplicitSize = false;
+  const withoutFlags = firstLine.replace(
+    GIF_SIZE_FLAG_REGEX,
+    (_match, flag: string) => {
+      size = flag.toLowerCase() as GifSizePreset;
+      hasExplicitSize = true;
+      return " ";
+    }
+  );
+
+  return {
+    name: withoutFlags.trim() ? sanitizeGifName(withoutFlags) : null,
+    size,
+    maxWidth: GIF_SIZE_PRESETS[size],
+    hasExplicitSize,
+  };
+}
+
+export function extractGifName(content: string): string | null {
+  return parseGifCommand(content).name;
 }
 
 export function isValidDuration(
@@ -204,7 +242,7 @@ export function extractUploadedMedia(
       mime === "image/webp" ||
       (noSpecificMime && /\.(?:gif|webp)(?:$|[?#])/i.test(nameOrUrl))
     ) {
-      // GIF + WebP (static or animated) -> resizeGif (160px, keeps frames & alpha).
+      // GIF + WebP (static or animated) -> resizeGif (keeps frames & alpha).
       // Omit gifUrl so they are never passed through un-resized.
       results.push({ url: att.url, isGif: true, isImage: false });
     } else if (
@@ -254,7 +292,7 @@ export function extractBotGifMedia(
       mime === "image/gif" ||
       (noSpecificMime && /\.gif(?:$|[?#])/i.test(nameOrUrl))
     ) {
-      // Bot's own GIFs are already <=160px; set gifUrl so bot streams directly without FFmpeg.
+      // Bot's own GIFs are already exported; set gifUrl so bot streams directly without FFmpeg.
       results.push({
         url: att.url,
         gifUrl: att.url,
@@ -281,7 +319,7 @@ export function extractStickerMedia(
       // StickerFormatType.PNG (static PNG)
       results.push({ url: sticker.url, isGif: false, isImage: true });
     } else if (sticker.format === 2 || sticker.format === 4) {
-      // StickerFormatType.APNG or StickerFormatType.GIF -> animated 160px GIF via resizeGif
+      // StickerFormatType.APNG or StickerFormatType.GIF -> animated GIF via resizeGif
       results.push({ url: sticker.url, isGif: true, isImage: false });
     }
   }

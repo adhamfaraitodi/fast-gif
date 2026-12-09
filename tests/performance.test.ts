@@ -5,19 +5,21 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type ReplyFile, processMessage } from "../src/bot";
 import {
+  GIF_SIZE_PRESETS,
+  MAX_VIDEO_GIF_BYTES,
   cleanupFile,
   convertImageToGif,
   convertToGif,
   downloadDirectGif,
-  extractGifName,
   extractSupportedUrls,
   ffmpegStats,
   fetchTwitterMedia,
   getVideoDuration,
+  parseGifCommand,
   resizeGif,
 } from "../src/pipeline";
 
-describe("Performance Benchmarks (Sprint 5)", () => {
+describe("Performance Benchmarks (Sprint 6)", () => {
   const sample20sMp4 = join(tmpdir(), `fast-gif-perf-20s-${process.pid}.mp4`);
   const sampleStaticJpg = join(tmpdir(), `fast-gif-perf-img-${process.pid}.jpg`);
   const sampleAnimGif = join(tmpdir(), `fast-gif-perf-anim-${process.pid}.gif`);
@@ -77,7 +79,7 @@ describe("Performance Benchmarks (Sprint 5)", () => {
       genAnim.exited,
     ]);
     if (vidCode !== 0 || imgCode !== 0 || animCode !== 0) {
-      throw new Error("Failed to generate Sprint 5 benchmark fixtures");
+      throw new Error("Failed to generate Sprint 6 benchmark fixtures");
     }
 
     server = Bun.serve({
@@ -167,7 +169,7 @@ describe("Performance Benchmarks (Sprint 5)", () => {
     ]);
   });
 
-  test("hot-path URL, embed-fixer & custom @bot GIF name filtering handles 10,000 messages under 200ms", async () => {
+  test("hot-path URL, embed-fixer & @bot name/size-flag parsing handles 10,000 messages under 200ms", async () => {
     const iterations = 10_000;
 
     const t0 = performance.now();
@@ -188,9 +190,9 @@ describe("Performance Benchmarks (Sprint 5)", () => {
 
     const t2 = performance.now();
     for (let i = 0; i < iterations; i++) {
-      extractGifName('<@777> "kucing joget" https://cunnyx.com/u/status/1');
+      parseGifCommand('<@777> "kucing joget" -l https://cunnyx.com/u/status/1');
     }
-    const renameParseMs = performance.now() - t2;
+    const commandParseMs = performance.now() - t2;
 
     const t3 = performance.now();
     for (let i = 0; i < iterations; i++) {
@@ -211,9 +213,9 @@ describe("Performance Benchmarks (Sprint 5)", () => {
         "Total (ms)": Number(multiPlatformMs.toFixed(2)),
         "Per msg (us)": Number(((multiPlatformMs * 1000) / iterations).toFixed(3)),
       },
-      "Custom GIF @bot name parse (10k msgs)": {
-        "Total (ms)": Number(renameParseMs.toFixed(2)),
-        "Per msg (us)": Number(((renameParseMs * 1000) / iterations).toFixed(3)),
+      "Custom GIF @bot name + size flag parse (10k msgs)": {
+        "Total (ms)": Number(commandParseMs.toFixed(2)),
+        "Per msg (us)": Number(((commandParseMs * 1000) / iterations).toFixed(3)),
       },
       "processMessage ignore (10k msgs)": {
         "Total (ms)": Number(ignoredMsgMs.toFixed(2)),
@@ -223,7 +225,7 @@ describe("Performance Benchmarks (Sprint 5)", () => {
 
     expect(nonMatchMs).toBeLessThan(200);
     expect(multiPlatformMs).toBeLessThan(200);
-    expect(renameParseMs).toBeLessThan(200);
+    expect(commandParseMs).toBeLessThan(200);
     expect(ignoredMsgMs).toBeLessThan(200);
   });
 
@@ -252,7 +254,7 @@ describe("Performance Benchmarks (Sprint 5)", () => {
     const rejectMs = performance.now() - tReject;
     expect(rejectRes).toEqual({ status: "too_large" });
 
-    // Sprint 5: Post-GIF bot reply stream rename (zero FFmpeg execution)
+    // Post-GIF bot reply stream rename (zero FFmpeg execution)
     const renamedPayloads: ReplyFile[][] = [];
     const tRename = performance.now();
     await processMessage({
@@ -305,7 +307,7 @@ describe("Performance Benchmarks (Sprint 5)", () => {
     expect(streamRenameMs).toBeLessThan(200);
   });
 
-  test("20s 720p@30fps auto-trim -> 8s 160px palette GIF + 4x parallel multi-asset burst meet latency & RAM budgets", async () => {
+  test("20s 720p@30fps auto-trim -> 8s 160px & 320px (-l) palette GIF + 4x parallel multi-asset burst meet latency & RAM budgets", async () => {
     Bun.gc(true);
     const memBefore = process.memoryUsage();
 
@@ -330,6 +332,13 @@ describe("Performance Benchmarks (Sprint 5)", () => {
     const gifSizeBytes = Bun.file(gifPath).size;
     await cleanupFile(gifPath);
     expect(existsSync(gifPath)).toBe(false);
+
+    const tConvertL = performance.now();
+    const gifPathL = await convertToGif(mediaList[0]!.url, undefined, GIF_SIZE_PRESETS.l);
+    const convertLMs = performance.now() - tConvertL;
+    const gifLSizeBytes = Bun.file(gifPathL).size;
+    await cleanupFile(gifPathL);
+    expect(existsSync(gifPathL)).toBe(false);
 
     const multiMedia = await fetchTwitterMedia("https://x.com/u/status/400", {
       fxBaseUrl: apiUrl,
@@ -356,15 +365,16 @@ describe("Performance Benchmarks (Sprint 5)", () => {
     const heapUsedMb = memPeak.heapUsed / (1024 * 1024);
     const heapDeltaMb = (memAfter.heapUsed - memBefore.heapUsed) / (1024 * 1024);
     const gifSizeKb = gifSizeBytes / 1024;
+    const gifLSizeKb = gifLSizeBytes / 1024;
     const ffmpegRssMb = ffmpegStats.peakRssBytes / (1024 * 1024);
     const worstCaseTotalMb = rssMb + ffmpegRssMb * ffmpegStats.peakActive;
 
     console.table({
       "FxTwitter/Embed-Fixer extract + duration": { Value: `${extractMs.toFixed(2)} ms`, Budget: "< 500 ms" },
       "ffprobe fallback (20s 720p HTTP)": { Value: `${probeMs.toFixed(2)} ms`, Budget: "< 3000 ms" },
-      "Single 20s->8s auto-trim 160px GIF": { Value: `${convertMs.toFixed(2)} ms`, Budget: "< 8000 ms" },
+      "Single 20s->8s auto-trim 160px (-s) GIF": { Value: `${convertMs.toFixed(2)} ms (${gifSizeKb.toFixed(1)} KB)`, Budget: "< 8000 ms (< 6 MB)" },
+      "Single 20s->8s auto-trim 320px (-l) GIF": { Value: `${convertLMs.toFixed(2)} ms (${gifLSizeKb.toFixed(1)} KB)`, Budget: "< 8000 ms (< 6 MB)" },
       "4x Parallel 20s->8s 720p burst": { Value: `${parallel4xMs.toFixed(2)} ms`, Budget: "< 15000 ms" },
-      "Output GIF size (trimmed 8s)": { Value: `${gifSizeKb.toFixed(1)} KB`, Budget: "< 10240 KB (Discord 10MB)" },
       "Bun Peak RSS (after 4x parallel)": { Value: `${rssMb.toFixed(1)} MB`, Budget: "< 256 MB" },
       "FFmpeg peak RSS per process": { Value: `${ffmpegRssMb.toFixed(1)} MB`, Budget: "< 130 MB" },
       "FFmpeg peak concurrent processes": { Value: String(ffmpegStats.peakActive), Budget: "<= 2" },
@@ -375,10 +385,13 @@ describe("Performance Benchmarks (Sprint 5)", () => {
 
     expect(probeMs).toBeLessThan(3000);
     expect(convertMs).toBeLessThan(8000);
+    expect(convertLMs).toBeLessThan(8000);
     expect(fastPathMs).toBeLessThan(8500);
     expect(parallel4xMs).toBeLessThan(15_000);
     expect(gifSizeBytes).toBeGreaterThan(0);
-    expect(gifSizeBytes).toBeLessThan(10 * 1024 * 1024);
+    expect(gifSizeBytes).toBeLessThan(MAX_VIDEO_GIF_BYTES);
+    expect(gifLSizeBytes).toBeGreaterThan(0);
+    expect(gifLSizeBytes).toBeLessThan(MAX_VIDEO_GIF_BYTES);
     expect(rssMb).toBeLessThan(256);
     expect(heapDeltaMb).toBeLessThan(5);
     expect(ffmpegStats.peakActive).toBe(2);

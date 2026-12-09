@@ -1,10 +1,13 @@
 import { Client, Events, GatewayIntentBits, Options } from "discord.js";
 import {
   type EmbedLike,
+  type GifMaxWidth,
   MAX_FILES_PER_REPLY,
   MAX_GIF_BYTES,
+  MAX_GIF_WIDTH,
   MAX_INPUT_DURATION_SECONDS,
   MAX_UPLOAD_DURATION_SECONDS,
+  MAX_VIDEO_GIF_BYTES,
   type TwitterMedia,
   type UploadedAttachment,
   type UploadedSticker,
@@ -14,7 +17,6 @@ import {
   downloadDirectGif,
   extractBotGifMedia,
   extractEmbeddedMedia,
-  extractGifName,
   extractStickerMedia,
   extractSupportedUrls,
   extractTwitterStatusId,
@@ -23,6 +25,7 @@ import {
   type fetchTwitterMedia,
   getVideoDuration,
   isValidDuration,
+  parseGifCommand,
   resizeGif,
 } from "./pipeline";
 
@@ -161,13 +164,28 @@ function batchFilesBySize(
   return batches;
 }
 
+async function acceptOutputWithinLimit(
+  path: string,
+  maxBytes: number,
+  createdFiles: string[]
+): Promise<string | null> {
+  createdFiles.push(path);
+  if (Bun.file(path).size > maxBytes) {
+    await cleanupFile(path);
+    return null;
+  }
+  return path;
+}
+
 async function processAndReplyMedia(
   mediaList: TwitterMedia[],
   maxDurationSeconds: number,
   message: IncomingMessage,
   deps: PipelineDeps,
   sourceLabel: string,
-  gifName: string | null = null
+  gifName: string | null = null,
+  maxWidth: GifMaxWidth = MAX_GIF_WIDTH,
+  hasExplicitSize = false
 ): Promise<void> {
   const fetchDirectGif = deps.downloadDirectGif ?? downloadDirectGif;
   const probeDuration = deps.getVideoDuration ?? getVideoDuration;
@@ -180,8 +198,14 @@ async function processAndReplyMedia(
     const results = await Promise.all(
       mediaList.map(async (media): Promise<string | null> => {
         try {
+          const bypassDirectGif =
+            hasExplicitSize &&
+            maxWidth !== null &&
+            media.url !== media.gifUrl &&
+            !/\.gif(?:$|[?#])/i.test(media.url);
+
           // Direct GIF pass-through (X GIFs, bot GIFs & <=160px Discord Favorite GIFs <= 10 MB)
-          if (media.isGif && media.gifUrl) {
+          if (media.isGif && media.gifUrl && !bypassDirectGif) {
             const direct = await fetchDirectGif(media.gifUrl);
             if (direct.status === "ok") {
               createdFiles.push(direct.path);
@@ -194,17 +218,15 @@ async function processAndReplyMedia(
             ) {
               return null;
             }
-          } else if (media.isGif) {
-            // User-uploaded / Sticker / >160px GIFs & WebPs: downscale to max 160px
-            const path = await makeResizedGif(media.url);
-            createdFiles.push(path);
-            return path;
+          } else if (media.isGif && !media.gifUrl) {
+            // User-uploaded / Sticker / >160px GIFs & WebPs / gif.fxtwitter MP4 rewrite
+            const path = await makeResizedGif(media.url, undefined, maxWidth);
+            return acceptOutputWithinLimit(path, MAX_GIF_BYTES, createdFiles);
           }
 
           if (media.isImage) {
-            const path = await makeImageGif(media.url);
-            createdFiles.push(path);
-            return path;
+            const path = await makeImageGif(media.url, undefined, maxWidth);
+            return acceptOutputWithinLimit(path, MAX_GIF_BYTES, createdFiles);
           }
 
           const duration =
@@ -214,9 +236,13 @@ async function processAndReplyMedia(
           if (!isValidDuration(duration, maxDurationSeconds)) return null;
 
           // <1s clips (e.g. 2-frame 20fps X GIFs) would collapse to 1 frame at 10 FPS; keep native frames
-          const path = await (duration < 1 ? makeResizedGif : makeGif)(media.url);
-          createdFiles.push(path);
-          return path;
+          const path = await (duration < 1 ? makeResizedGif : makeGif)(
+            media.url,
+            undefined,
+            maxWidth
+          );
+          const maxOutputBytes = media.isGif ? MAX_GIF_BYTES : MAX_VIDEO_GIF_BYTES;
+          return acceptOutputWithinLimit(path, maxOutputBytes, createdFiles);
         } catch (error) {
           console.error(
             `[fast-gif] Failed processing asset ${media.url}:`,
@@ -259,7 +285,10 @@ export async function processMessage(
     botId,
     message.content.includes("<@&") ? message.mentions?.roles?.values() : null
   );
-  const customGifName = mentioned ? extractGifName(message.content) : null;
+  const command = mentioned ? parseGifCommand(message.content) : null;
+  const customGifName = command?.name ?? null;
+  const gifMaxWidth: GifMaxWidth = command ? command.maxWidth : MAX_GIF_WIDTH;
+  const hasExplicitSize = command?.hasExplicitSize ?? false;
   let urls = extractSupportedUrls(message.content);
 
   if (mentioned) {
@@ -282,7 +311,7 @@ export async function processMessage(
           }
         } else {
           uploadedMedia = extractUserMessageMedia(refMsg, true);
-          // Reply @bot [name] to a message holding X/TikTok/IG/FB links -> run the link extractors
+          // Reply @bot [name] [-s|-m|-l|-full] to a message holding X/TikTok/IG/FB links -> run the link extractors
           if (uploadedMedia.length === 0 && urls.length === 0) {
             urls = extractSupportedUrls(refMsg.content ?? "");
           }
@@ -299,7 +328,9 @@ export async function processMessage(
         message,
         deps,
         sourceLabel,
-        customGifName
+        customGifName,
+        gifMaxWidth,
+        hasExplicitSize
       );
     }
   }
@@ -325,7 +356,9 @@ export async function processMessage(
         message,
         deps,
         url,
-        customGifName
+        customGifName,
+        gifMaxWidth,
+        hasExplicitSize
       );
     } catch (error) {
       console.error(`[fast-gif] Failed processing ${url}:`, error);

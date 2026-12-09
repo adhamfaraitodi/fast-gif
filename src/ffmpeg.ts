@@ -8,6 +8,7 @@ import {
   FFMPEG_THREADS,
   FFMPEG_TIMEOUT_MS,
   FFPROBE_TIMEOUT_MS,
+  type GifMaxWidth,
   MAX_GIF_BYTES,
   MAX_GIF_DURATION_SECONDS,
   MAX_GIF_WIDTH,
@@ -64,6 +65,10 @@ function httpInputArgs(urlOrPath: string): string[] {
   return isHttpUrl(urlOrPath) ? ["-user_agent", DISCORD_CRAWLER_UA] : [];
 }
 
+function buildScalePrefix(maxWidth: GifMaxWidth): string {
+  return maxWidth === null ? "" : `scale=min(${maxWidth}\\,iw):-1:flags=lanczos,`;
+}
+
 function runFfmpeg(
   args: string[],
   outputPath: string,
@@ -90,10 +95,11 @@ function runFfmpeg(
 
 export async function convertToGif(
   inputUrlOrPath: string,
-  outputPath = tempGifPath()
+  outputPath = tempGifPath(),
+  maxWidth: GifMaxWidth = MAX_GIF_WIDTH
 ): Promise<string> {
   const complexFilter =
-    `fps=10,scale=min(${MAX_GIF_WIDTH}\\,iw):-1:flags=lanczos,split[s0][s1];` +
+    `fps=10,${buildScalePrefix(maxWidth)}split[s0][s1];` +
     `[s0]palettegen=stats_mode=diff[p];` +
     `[s1][p]paletteuse=dither=bayer:bayer_scale=5`;
 
@@ -117,10 +123,11 @@ export async function convertToGif(
 
 export async function convertImageToGif(
   inputUrlOrPath: string,
-  outputPath = tempGifPath()
+  outputPath = tempGifPath(),
+  maxWidth: GifMaxWidth = MAX_GIF_WIDTH
 ): Promise<string> {
   const complexFilter =
-    `scale=min(${MAX_GIF_WIDTH}\\,iw):-1:flags=lanczos,split[s0][s1];` +
+    `${buildScalePrefix(maxWidth)}split[s0][s1];` +
     `[s0]palettegen[p];` +
     `[s1][p]paletteuse=dither=bayer:bayer_scale=5`;
 
@@ -141,10 +148,11 @@ export async function convertImageToGif(
 
 export async function resizeGif(
   inputUrlOrPath: string,
-  outputPath = tempGifPath()
+  outputPath = tempGifPath(),
+  maxWidth: GifMaxWidth = MAX_GIF_WIDTH
 ): Promise<string> {
   const complexFilter =
-    `scale=min(${MAX_GIF_WIDTH}\\,iw):-1:flags=lanczos,split[s0][s1];` +
+    `${buildScalePrefix(maxWidth)}split[s0][s1];` +
     `[s0]palettegen[p];` +
     `[s1][p]paletteuse=dither=bayer:bayer_scale=5:alpha_threshold=128`;
 

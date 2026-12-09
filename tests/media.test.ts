@@ -1,9 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import {
+  GIF_SIZE_PRESETS,
   MAX_GIF_NAME_LENGTH,
   MAX_UPLOAD_ATTACHMENTS,
   MAX_UPLOAD_BYTES,
   MAX_UPLOAD_DURATION_SECONDS,
+  MAX_VIDEO_GIF_BYTES,
   extractBotGifMedia,
   extractEmbeddedMedia,
   extractGifName,
@@ -13,6 +15,7 @@ import {
   extractTwitterUrls,
   extractUploadedMedia,
   isValidDuration,
+  parseGifCommand,
   sanitizeGifName,
 } from "../src/media";
 
@@ -146,7 +149,7 @@ describe("Duration Validation (<= 25s link input, <= 20s user upload)", () => {
 });
 
 describe("User Uploaded Attachment Extraction (Max 4 Media Items, <= 4 MB Each)", () => {
-  test("classifies images, GIFs (marked for 160px resize), and videos, enforces <= 4 MB per asset, ignores non-media, and caps at 4", () => {
+  test("classifies images, GIFs (marked for resize), and videos, enforces <= 4 MB per asset, ignores non-media, and caps at 4", () => {
     expect(MAX_UPLOAD_ATTACHMENTS).toBe(4);
     expect(MAX_UPLOAD_BYTES).toBe(4 * 1024 * 1024);
 
@@ -172,7 +175,7 @@ describe("User Uploaded Attachment Extraction (Max 4 Media Items, <= 4 MB Each)"
         size: 4 * 1024 * 1024,
       },
       {
-        // Uploaded GIF -> no gifUrl pass-through so bot downscales to 160px!
+        // Uploaded GIF -> no gifUrl pass-through so bot downscales!
         url: "https://cdn.discordapp.com/attachments/1/anim.gif",
         contentType: "image/gif",
         size: 2 * 1024 * 1024,
@@ -474,5 +477,75 @@ describe("Sprint 5: Custom GIF Naming (@bot), Bot GIF Stream, Stickers & Favorit
         isImage: false,
       },
     ]);
+  });
+});
+
+describe("Sprint 6: Export GIF Size Flags (-s, -m, -l, -full) & Video Byte Hardening", () => {
+  test("defines exact size presets (160, 256, 320, null) and 6 MB video output cap", () => {
+    expect(GIF_SIZE_PRESETS).toEqual({ s: 160, m: 256, l: 320, full: null });
+    expect(MAX_VIDEO_GIF_BYTES).toBe(6 * 1024 * 1024);
+  });
+
+  test("parseGifCommand extracts -s/-m/-l/-full flags anywhere on the line, strips them from name, and preserves hyphenated names", () => {
+    expect(parseGifCommand("<@777> kucing imut -l")).toEqual({
+      name: "kucing_imut",
+      size: "l",
+      maxWidth: 320,
+      hasExplicitSize: true,
+    });
+    expect(parseGifCommand("<@&999001> -m kucing imut")).toEqual({
+      name: "kucing_imut",
+      size: "m",
+      maxWidth: 256,
+      hasExplicitSize: true,
+    });
+    expect(parseGifCommand("<@777> kucing -FULL imut")).toEqual({
+      name: "kucing_imut",
+      size: "full",
+      maxWidth: null,
+      hasExplicitSize: true,
+    });
+    expect(parseGifCommand("<@777> -s https://x.com/u/status/1")).toEqual({
+      name: null,
+      size: "s",
+      maxWidth: 160,
+      hasExplicitSize: true,
+    });
+    expect(parseGifCommand("<@777> -full")).toEqual({
+      name: null,
+      size: "full",
+      maxWidth: null,
+      hasExplicitSize: true,
+    });
+    // Default when no flag is supplied -> 160px (-s)
+    expect(parseGifCommand("<@777> kucing imut")).toEqual({
+      name: "kucing_imut",
+      size: "s",
+      maxWidth: 160,
+      hasExplicitSize: false,
+    });
+    // Multiple flags -> last flag wins, all flags stripped from name
+    expect(parseGifCommand("<@777> -s -m -l kucing")).toEqual({
+      name: "kucing",
+      size: "l",
+      maxWidth: 320,
+      hasExplicitSize: true,
+    });
+    // Hyphenated names & non-flag tokens stay untouched
+    expect(parseGifCommand("<@777> anti-full kucing-l")).toEqual({
+      name: "anti-full_kucing-l",
+      size: "s",
+      maxWidth: 160,
+      hasExplicitSize: false,
+    });
+    expect(parseGifCommand('<@777> "kucing imut" -m')).toEqual({
+      name: "kucing_imut",
+      size: "m",
+      maxWidth: 256,
+      hasExplicitSize: true,
+    });
+    // extractGifName stays consistent with flag stripping
+    expect(extractGifName("<@777> kucing imut -l")).toBe("kucing_imut");
+    expect(extractGifName("<@777> -full")).toBeNull();
   });
 });

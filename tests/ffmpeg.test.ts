@@ -13,7 +13,7 @@ import {
   getVideoDuration,
   resizeGif,
 } from "../src/ffmpeg";
-import { FFMPEG_CONCURRENCY, isValidDuration } from "../src/media";
+import { FFMPEG_CONCURRENCY, GIF_SIZE_PRESETS, isValidDuration } from "../src/media";
 
 describe("FFmpeg Concurrency Limiter (Railway RAM guard)", () => {
   test("never runs more than N tasks at once, keeps result order, and frees the slot when a task throws", async () => {
@@ -126,7 +126,7 @@ describe("Direct GIF Download & Size Check", () => {
   });
 });
 
-describe("FFmpeg Execution (8s Auto-Trim, Static 1-Frame GIF, 160px GIF Downscale & Errors)", () => {
+describe("FFmpeg Execution (8s Auto-Trim, Static 1-Frame GIF, Size Presets & Errors)", () => {
   const sampleMp4 = join(tmpdir(), `fast-gif-fixture-${process.pid}.mp4`);
   const narrowMp4 = join(tmpdir(), `fast-gif-narrow-${process.pid}.mp4`);
   const long14sMp4 = join(tmpdir(), `fast-gif-14s-${process.pid}.mp4`);
@@ -266,6 +266,48 @@ describe("FFmpeg Execution (8s Auto-Trim, Static 1-Frame GIF, 160px GIF Downscal
 
     await cleanupFile(expectedGif);
     expect(existsSync(expectedGif)).toBe(false);
+  });
+
+  test("Sprint 6: exports video, image, and animated GIF at -m (256px), -l (320px), and -full (original) without upscaling", async () => {
+    const readWidth = async (filePath: string) => {
+      const bytes = await Bun.file(filePath).bytes();
+      expect(new TextDecoder().decode(bytes.subarray(0, 6))).toBe("GIF89a");
+      return bytes[6]! | (bytes[7]! << 8);
+    };
+
+    const vidM = await convertToGif(sampleMp4, undefined, GIF_SIZE_PRESETS.m);
+    const vidL = await convertToGif(sampleMp4, undefined, GIF_SIZE_PRESETS.l);
+    const vidFull = await convertToGif(sampleMp4, undefined, GIF_SIZE_PRESETS.full);
+    const vidNarrowL = await convertToGif(narrowMp4, undefined, GIF_SIZE_PRESETS.l);
+
+    const imgM = await convertImageToGif(staticJpg, undefined, GIF_SIZE_PRESETS.m);
+    const imgL = await convertImageToGif(staticJpg, undefined, GIF_SIZE_PRESETS.l);
+    const imgFull = await convertImageToGif(staticJpg, undefined, GIF_SIZE_PRESETS.full);
+
+    const gifM = await resizeGif(largeGif, undefined, GIF_SIZE_PRESETS.m);
+    const gifL = await resizeGif(largeGif, undefined, GIF_SIZE_PRESETS.l);
+    const gifFull = await resizeGif(largeGif, undefined, GIF_SIZE_PRESETS.full);
+
+    try {
+      expect(await readWidth(vidM)).toBe(256);
+      expect(await readWidth(vidL)).toBe(320);
+      expect(await readWidth(vidFull)).toBe(512);
+      expect(await readWidth(vidNarrowL)).toBe(120);
+
+      expect(await readWidth(imgM)).toBe(256);
+      expect(await readWidth(imgL)).toBe(320);
+      expect(await readWidth(imgFull)).toBe(800);
+
+      expect(await readWidth(gifM)).toBe(256);
+      expect(await readWidth(gifL)).toBe(320);
+      expect(await readWidth(gifFull)).toBe(400);
+    } finally {
+      await Promise.all(
+        [vidM, vidL, vidFull, vidNarrowL, imgM, imgL, imgFull, gifM, gifL, gifFull].map(
+          cleanupFile
+        )
+      );
+    }
   });
 
   test("sends Discordbot User-Agent on HTTP inputs so crawler-gated streams (e.g. hhinstagram) probe and convert cleanly", async () => {
