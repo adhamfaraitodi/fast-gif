@@ -29,36 +29,37 @@ Discord bot (Bun + `discord.js` + FFmpeg) that passively converts **X & Embed Fi
 
 ## Performance Benchmarks (`bun run test:perf`)
 
-Static benchmark results recorded with Bun `1.4.5` + FFmpeg `9.0.2` (`tests/performance.test.ts`):
+Static benchmark results recorded with Bun `1.4.5` + FFmpeg `9.1` (`tests/performance.test.ts`):
 
 | Benchmark | Measured Result | CI Budget |
 | :--- | :--- | :--- |
-| Regex non-match (`10,000` msgs) | **`1.34 ms`** (`0.134 µs`/msg) | `< 200 ms` |
-| Multi-platform URL match (`10,000` msgs — X/`cunnyx`/`fixupx`/`fixvx` + TikTok + IG + FB) | **`16.31 ms`** (`1.631 µs`/msg) | `< 200 ms` |
-| Custom GIF `@bot` name + size flag parse (`10,000` msgs) | **`7.19 ms`** (`0.719 µs`/msg) | `< 200 ms` |
-| `processMessage` plain-chat ignore (`10,000` msgs) | **`3.17 ms`** (`0.317 µs`/msg) | `< 200 ms` |
-| Static `1200x1200` JPG -> `160px` 1-frame GIF | **`60.63 ms`** (`8.0 KB`) | `< 1500 ms` (`< 50 KB`) |
-| Uploaded `320x320` GIF -> `160px` downscale (`@bot` upload) | **`71.73 ms`** (`21.3 KB`) | `< 1500 ms` (`< 100 KB`) |
-| Direct `1 MB` GIF pass-through / `15 MB` stream abort | **`2.65 ms`** / **`6.99 ms`** | `< 200 ms` |
-| Post-GIF reply `@bot <name>` stream rename (`150 KB`, zero FFmpeg) | **`1.75 ms`** | `< 200 ms` |
-| FxTwitter / Embed-Fixer extract + duration (HTTP) | **`0.28 ms`** | `< 500 ms` |
-| `ffprobe` fallback (`20s` `720p` HTTP stream) | **`66.44 ms`** | `< 3000 ms` |
-| Single `20s -> 8s` auto-trim (`720p@30fps` -> `160px` GIF) | **`211.61 ms`** (`108.2 KB`) | `< 8000 ms` (`< 6 MB`) |
-| **4x Parallel Burst** `20s -> 8s` `720p` (FIFO max `2` procs) | **`438.72 ms`** | `< 15000 ms` |
-| Bun Peak RSS / Heap Used / Post-GC Heap Delta | **`70.0 MB`** / **`10.47 MB`** / **`+0.04 MB`** | `< 256 MB` / `< 64 MB` / `< 5 MB` |
-| FFmpeg Peak RSS per process (`-threads 1`, max `2` active) | **`37.8 MB`** (Win) · **`~98 MB`** (static Linux) | `< 130 MB` |
-| Worst-case total RAM (Bun + `2x` concurrent FFmpeg) | **`145.6 MB`** (Win) · **`~260 MB`** (static Linux) | `< 340 MB` |
+| Regex non-match (`10,000` msgs) | **`2.83 ms`** (`0.283 µs`/msg) | `< 200 ms` |
+| Multi-platform URL match (`10,000` msgs — X/`cunnyx`/`fixupx`/`fixvx` + TikTok + IG + FB) | **`26.78 ms`** (`2.678 µs`/msg) | `< 200 ms` |
+| Custom GIF `@bot` name + size flag parse (`10,000` msgs) | **`16.03 ms`** (`1.603 µs`/msg) | `< 200 ms` |
+| `processMessage` plain-chat ignore (`10,000` msgs) | **`6.21 ms`** (`0.621 µs`/msg) | `< 200 ms` |
+| Static `1200x1200` JPG -> `160px` 1-frame GIF | **`82.47 ms`** (`8.0 KB`) | `< 1500 ms` (`< 50 KB`) |
+| Uploaded `320x320` GIF -> `160px` downscale (`@bot` upload) | **`79.84 ms`** (`21.3 KB`) | `< 1500 ms` (`< 100 KB`) |
+| Direct `1 MB` GIF pass-through / `15 MB` stream abort | **`5.26 ms`** / **`27.08 ms`** | `< 200 ms` |
+| Post-GIF reply `@bot <name>` stream rename (`150 KB`, zero FFmpeg) | **`3.38 ms`** | `< 200 ms` |
+| FxTwitter / Embed-Fixer extract + duration (HTTP) | **`1.61 ms`** | `< 500 ms` |
+| `ffprobe` fallback (`20s` `720p` HTTP stream) | **`79.04 ms`** | `< 3000 ms` |
+| Single `20s -> 8s` auto-trim (`720p@30fps` -> `160px` `-s` GIF) | **`334.10 ms`** (`110.0 KB`) | `< 8000 ms` (`< 6 MB`) |
+| Single `20s -> 8s` auto-trim (`720p@30fps` -> `320px` `-l` GIF) | **`334.28 ms`** (`275.3 KB`) | `< 8000 ms` (`< 6 MB`) |
+| **4x Parallel Burst** `20s -> 8s` `720p` (FIFO max `2` procs) | **`719.93 ms`** | `< 15000 ms` |
+| Bun Peak RSS / Heap Used / Post-GC Heap Delta | **`66.8 MB`** / **`9.38 MB`** / **`+0.55 MB`** | `< 256 MB` / `< 64 MB` / `< 5 MB` |
+| FFmpeg Peak RSS per process (`-threads 1`, max `2` active) | **`44.9 MB`** (Win) · **`~98 MB`** (static Linux) | `< 130 MB` |
+| Worst-case total RAM (Bun + `2x` concurrent FFmpeg) | **`156.6 MB`** (Win) · **`~260 MB`** (static Linux) | `< 340 MB` |
 
 ## Test Coverage (`bun run test:coverage`)
 
-Static coverage report across **`55` tests** in **`7` test suites** (baseline FFmpeg run; rerun `bun run test:coverage` with FFmpeg installed to refresh exact counts):
+Static coverage report across **`55` tests** (`377` assertions in `7` test suites):
 
 | File | % Funcs | % Lines |
 | :--- | ---: | ---: |
-| **All files** | **`96.84%`** | **`97.25%`** |
+| **All files** | **`97.00%`** | **`97.30%`** |
 | `src/bot.ts` | `70.00%` | `98.53%` |
 | `src/media.ts` | `100.00%` | `96.56%` |
-| `src/ffmpeg.ts` | `100.00%` | `98.36%` |
+| `src/ffmpeg.ts` | `100.00%` | `98.40%` |
 | `src/pipeline.ts` | `100.00%` | `100.00%` |
 | `src/extractors/index.ts` | `100.00%` | `100.00%` |
 | `src/extractors/facebook.ts` | `100.00%` | `100.00%` |

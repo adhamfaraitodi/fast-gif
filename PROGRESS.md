@@ -9,7 +9,7 @@
   - **Facebook Reels, Videos & Share Posts** (`facebook.com/share/r|v|p/...`, `/reel/...`, `/watch...`, `/photo...`, `/{page}/videos|posts/...`, `fb.watch/...`): Zero-key **Facebed** OGP resolver (`facebed.com` + `fb.watch` shortlink redirect resolution) extracting direct `fbcdn.net` MP4 streams and photo assets (`src/extractors/facebook.ts`).
   - **Direct User Uploads, ⭐ Favorited GIFs, Stickers, Custom Rename & Export Size Flags (`@bot` / `@Fast GIF` Role)**: Processes up to **4 media items** (`MAX_UPLOAD_ATTACHMENTS = 4`, **`<= 4 MB` each** on direct attachments via `MAX_UPLOAD_BYTES`) when `<@botId>` or the bot's managed `<@&roleId>` is mentioned on an upload, link, or reply; supports upfront custom naming and optional export size flags (`-s` `160px`, `-m` `256px`, `-l` `320px`, `-full` original width; default `160px`) via `@bot [name] [-s|-m|-l|-full]` (e.g., `@Fast GIF kucing imut -l`), zero-FFmpeg post-facto `.gif` renaming on bot GIF messages and Favorited `<= 160px` Discord CDN GIFs (using refreshed `embeds` signed URLs), `@bot` conversion/renaming/resizing of `> 160px` Favorited GIFs/WebPs, Tenor/Klipy/Giphy `gifv` embeds, Discord Stickers (`PNG`, `APNG`, `GIF`), and forwarded message snapshots, plus **`<= 6 MB` video output hardening** (`MAX_VIDEO_GIF_BYTES`) with silent skip + cleanup on oversized outputs (`src/media.ts`, `src/ffmpeg.ts`, `src/bot.ts`).
   - *(Tenor & Klipy remain ignored in passive chat without `@bot` because Discord already renders native ⭐ Favorite embeds for them; passive links without `@bot` ignore size flags and remain `160px`.)*
-- **Media Tools**: **FFmpeg `9.0.2`** (`ffmpeg` + `ffprobe` with `Discordbot` `-user_agent` on HTTP streams) for 2-pass custom-palette video/image/GIF/WebP/APNG conversion at configurable widths (`160px` / `256px` / `320px` / original) and fallback duration probing (`src/ffmpeg.ts`).
+- **Media Tools**: **FFmpeg `9.1` local / `9.0.2` Docker & CI** (`ffmpeg` + `ffprobe` with `Discordbot` `-user_agent` on HTTP streams) for 2-pass custom-palette video/image/GIF/WebP/APNG conversion at configurable widths (`160px` / `256px` / `320px` / original) and fallback duration probing (`src/ffmpeg.ts`).
 
 ## 2. Modular Architecture (`src/` & `tests/`)
 - `src/media.ts`: Zero-dependency leaf module holding constants (`GIF_SIZE_PRESETS`, `MAX_GIF_WIDTH = 160`, `MAX_VIDEO_GIF_BYTES = 6 MB`, `MAX_GIF_BYTES = 10 MB`), shared interfaces, URL regex extractors (`extractSupportedUrls`, `extractTwitterUrls` with `://` plain-chat fast-exit for `x.com`/`fixupx.com`/`cunnyx.com`/`fixvx.com` + TikTok/IG/FB), `extractTwitterStatusId`, `isValidDuration`, `extractUploadedMedia`, `extractStickerMedia` (`PNG`/`APNG`/`GIF`), `extractEmbeddedMedia` (refreshed Discord CDN `embeds`, Tenor/Klipy `gifv`, direct media URL fallback), `@bot [name] [-s|-m|-l|-full]` command parsing & sanitization (`parseGifCommand`, `sanitizeGifName`, `extractGifName`), and bot GIF attachment stream extraction (`extractBotGifMedia`).
@@ -28,22 +28,23 @@
 - **CD — Railway**: Auto-deploys directly from `adhamfaraitodi/fast-gif` (`main`) via `Dockerfile`.
 
 ## 4. Verification, Coverage & Performance Benchmarks
-Strict typechecks (`bun run typecheck`, 18 files, 0 errors) and all non-FFmpeg unit/integration tests (including Sprint 6 `parseGifCommand` and `tests/size-flags.test.ts`) pass locally; baseline FFmpeg & performance benchmarks (`tests/performance.test.ts`, `bun run test:coverage`) recorded with Bun `1.4.5` + FFmpeg `9.0.2`:
+All **55/55 tests** (`377` assertions across 7 test files, **`97.00%` function / `97.30%` line coverage** via `bun run test:coverage`) and strict typechecks (`bun run typecheck`, 18 files, 0 errors) pass with Bun `1.4.5` + FFmpeg `9.1`:
 
 | Metric | Measured Locally | Target Budget |
 | :--- | :--- | :--- |
-| Plain chat ignore (`10,000` msgs, `://` fast-exit) | `3.17 ms` (`0.317 µs`/msg) | `< 200 ms` |
-| Multi-platform URL match (`10,000` msgs) | `16.31 ms` (`1.631 µs`/msg) | `< 200 ms` |
-| Custom GIF `@bot` name + size flag parse (`10,000` msgs) | `7.19 ms` (`0.719 µs`/msg) | `< 200 ms` |
-| Static `1200x1200` JPG -> `160px` 1-frame GIF | **`60.63 ms` (`8.0 KB`)** | `< 1500 ms` (`< 50 KB`) |
-| Uploaded `320x320` GIF -> `160px` downscale | **`71.73 ms` (`21.3 KB`)** | `< 1500 ms` (`< 100 KB`) |
-| Direct `1 MB` GIF pass-through / `15 MB` abort | `2.65 ms` / `6.99 ms` | `< 200 ms` |
-| Post-GIF reply `@bot <name>` stream rename (`150 KB`) | **`1.75 ms`** (zero FFmpeg) | `< 200 ms` |
-| Single `20s -> 8s` auto-trim (`720p` -> `160px` GIF) | `211.61 ms` (`108.2 KB`) | `< 8000 ms` (`< 6 MB`) |
-| **4x** `20s -> 8s` `720p` burst (queued, max 2 concurrent) | **`438.72 ms`** | `< 15000 ms` |
-| Peak Bun RSS (after 4x parallel) / Heap Used | `70.0 MB` / `10.47 MB` | `< 256 MB` |
-| `ffmpeg` / `ffprobe` peak RSS per process (`-threads 1`) | **`37.8 MB`** Win / **`~98 MB`** static Linux | `< 130 MB` |
-| Worst-case total RAM (Bun + 2 concurrent media procs) | **`145.6 MB`** Win / **`~260 MB`** static Linux | `< 340 MB` |
+| Plain chat ignore (`10,000` msgs, `://` fast-exit) | `6.21 ms` (`0.621 µs`/msg) | `< 200 ms` |
+| Multi-platform URL match (`10,000` msgs) | `26.78 ms` (`2.678 µs`/msg) | `< 200 ms` |
+| Custom GIF `@bot` name + size flag parse (`10,000` msgs) | `16.03 ms` (`1.603 µs`/msg) | `< 200 ms` |
+| Static `1200x1200` JPG -> `160px` 1-frame GIF | **`82.47 ms` (`8.0 KB`)** | `< 1500 ms` (`< 50 KB`) |
+| Uploaded `320x320` GIF -> `160px` downscale | **`79.84 ms` (`21.3 KB`)** | `< 1500 ms` (`< 100 KB`) |
+| Direct `1 MB` GIF pass-through / `15 MB` abort | `5.26 ms` / `27.08 ms` | `< 200 ms` |
+| Post-GIF reply `@bot <name>` stream rename (`150 KB`) | **`3.38 ms`** (zero FFmpeg) | `< 200 ms` |
+| Single `20s -> 8s` auto-trim (`720p` -> `160px` `-s` GIF) | `334.10 ms` (`110.0 KB`) | `< 8000 ms` (`< 6 MB`) |
+| Single `20s -> 8s` auto-trim (`720p` -> `320px` `-l` GIF) | `334.28 ms` (`275.3 KB`) | `< 8000 ms` (`< 6 MB`) |
+| **4x** `20s -> 8s` `720p` burst (queued, max 2 concurrent) | **`719.93 ms`** | `< 15000 ms` |
+| Peak Bun RSS (after 4x parallel) / Heap Used | `66.8 MB` / `9.38 MB` | `< 256 MB` |
+| `ffmpeg` / `ffprobe` peak RSS per process (`-threads 1`) | **`44.9 MB`** Win / **`~98 MB`** static Linux | `< 130 MB` |
+| Worst-case total RAM (Bun + 2 concurrent media procs) | **`156.6 MB`** Win / **`~260 MB`** static Linux | `< 340 MB` |
 
 ## 5. Sprint Checklist
 - [x] **Sprint 1**: Core bot, FxTwitter + VxTwitter extractor, 2-pass `160px` palette GIF, direct GIF pass-through (`<= 10 MB`), Docker, GitHub Actions CI, and Railway deployment.
