@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync } from "node:fs";
-import { writeFile } from "node:fs/promises";
+import { unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type ReplyFile, processMessage } from "../src/bot";
@@ -10,7 +10,7 @@ import {
   MAX_VIDEO_GIF_BYTES,
 } from "../src/media";
 
-describe("Sprint 6: @bot Export Size Flags (-s, -m, -l, -full) & 6 MB Video Hardening", () => {
+describe("Sprint 6 & 7: @bot Export Size Flags (-s, -m, -l, -full), -square & 6 MB Video Hardening", () => {
   test("applies -s/-m/-l/-full on @bot / role mention uploads, links, and replies (with or without custom name), while ignoring flags on passive links", async () => {
     const outFiles = await Promise.all(
       Array.from({ length: 7 }, async (_, i) => {
@@ -412,5 +412,210 @@ describe("Sprint 6: @bot Export Size Flags (-s, -m, -l, -full) & 6 MB Video Hard
     );
     expect(replies).toEqual([[exact6MbVideo], [ok7MbImage]]);
     expect(existsSync(over10MbImage)).toBe(false);
+  });
+
+  test("Sprint 7: forwards -square across @bot uploads, links, X GIFs, Favorited <=160px GIFs & bot GIF replies while ignoring -square on passive links", async () => {
+    const outFiles = await Promise.all(
+      Array.from({ length: 7 }, async (_, i) => {
+        const p = join(tmpdir(), `fast-gif-s7-${i}-${process.pid}.gif`);
+        await writeFile(p, `GIF89a_SQ_${i}`);
+        return p;
+      })
+    );
+
+    const seenCalls: Array<{
+      fn: string;
+      maxWidth: GifMaxWidth | undefined;
+      square: boolean | undefined;
+    }> = [];
+    let directCalls = 0;
+    const replies: ReplyFile[][] = [];
+    const reply = async (opts: { files: ReplyFile[] }) => {
+      replies.push(opts.files);
+    };
+
+    // 1. "@Fast GIF kucing -s -square" on image upload -> 160x160 square, kucing.gif
+    await processMessage(
+      {
+        author: { bot: false },
+        content: "<@&999001> kucing -s -square",
+        client: { user: { id: "777" } },
+        mentions: { roles: [{ tags: { botId: "777" } }] },
+        attachments: [
+          {
+            url: "https://cdn.discordapp.com/attachments/1/wide.png",
+            contentType: "image/png",
+            size: 120 * 1024,
+          },
+        ],
+        reply,
+      },
+      {
+        convertImageToGif: async (_url, _out, maxWidth, square) => {
+          seenCalls.push({ fn: "image", maxWidth, square });
+          return outFiles[0]!;
+        },
+      }
+    );
+
+    // 2. Passive link WITHOUT @bot containing "-s -square" -> ignored (160px, square: false)
+    await processMessage(
+      {
+        author: { bot: false },
+        content: "lihat -s -square https://x.com/u/status/901",
+        client: { user: { id: "777" } },
+        reply,
+      },
+      {
+        fetchMediaFromUrl: async () => [
+          {
+            url: "https://pbs.twimg.com/media/901.jpg",
+            isGif: false,
+            isImage: true,
+          },
+        ],
+        convertImageToGif: async (_url, _out, maxWidth, square) => {
+          seenCalls.push({ fn: "image", maxWidth, square });
+          return outFiles[1]!;
+        },
+      }
+    );
+
+    // 3. "@bot -full -square" on X GIF -> bypasses direct pass-through and converts MP4 with maxWidth=null, square=true
+    await processMessage(
+      {
+        author: { bot: false },
+        content: "<@777> -full -square https://x.com/u/status/902",
+        client: { user: { id: "777" } },
+        reply,
+      },
+      {
+        fetchMediaFromUrl: async () => [
+          {
+            url: "https://video.twimg.com/tweet_video/SQ1.mp4",
+            gifUrl: "https://gif.fxtwitter.com/tweet_video/SQ1.gif",
+            isGif: true,
+            isImage: false,
+          },
+        ],
+        downloadDirectGif: async () => {
+          directCalls++;
+          return { status: "ok", path: outFiles[6]! };
+        },
+        getVideoDuration: async () => 2.5,
+        convertToGif: async (_url, _out, maxWidth, square) => {
+          seenCalls.push({ fn: "video", maxWidth, square });
+          return outFiles[2]!;
+        },
+      }
+    );
+
+    // 4. Reply "@bot -m -square" to a Favorited <=160px Discord CDN GIF -> bypasses direct pass-through & runs resizeGif(256, true)
+    await processMessage(
+      {
+        author: { bot: false },
+        content: "<@777> -m -square",
+        client: { user: { id: "777" } },
+        reference: { messageId: "fav-gif-1" },
+        fetchReference: async () => ({
+          author: { id: "888" },
+          embeds: [
+            {
+              url: "https://cdn.discordapp.com/attachments/1/2/wide160.gif?ex=OLD",
+              data: { type: "image" },
+              thumbnail: {
+                url: "https://cdn.discordapp.com/attachments/1/2/wide160.gif?ex=FRESH",
+                width: 160,
+                height: 90,
+              },
+            },
+          ],
+        }),
+        reply,
+      },
+      {
+        downloadDirectGif: async () => {
+          directCalls++;
+          return { status: "ok", path: outFiles[6]! };
+        },
+        resizeGif: async (_url, _out, maxWidth, square) => {
+          seenCalls.push({ fn: "resize", maxWidth, square });
+          return outFiles[3]!;
+        },
+      }
+    );
+
+    // 5. Reply bare "@bot -square" (no custom name) & "@bot kotak -square" to bot's own GIF -> squishes to 160x160 via resizeGif
+    const botRef = async () => ({
+      author: { id: "777" },
+      attachments: [
+        {
+          url: "https://cdn.discordapp.com/attachments/1/fast-gif-wide.gif",
+          contentType: "image/gif",
+          size: 60 * 1024,
+        },
+      ],
+    });
+
+    await processMessage(
+      {
+        author: { bot: false },
+        content: "<@777> -square",
+        client: { user: { id: "777" } },
+        reference: { messageId: "bot-gif-sq-unnamed" },
+        fetchReference: botRef,
+        reply,
+      },
+      {
+        downloadDirectGif: async () => {
+          directCalls++;
+          return { status: "ok", path: outFiles[6]! };
+        },
+        resizeGif: async (_url, _out, maxWidth, square) => {
+          seenCalls.push({ fn: "resize", maxWidth, square });
+          return outFiles[4]!;
+        },
+      }
+    );
+
+    await processMessage(
+      {
+        author: { bot: false },
+        content: "<@777> kotak -square",
+        client: { user: { id: "777" } },
+        reference: { messageId: "bot-gif-sq" },
+        fetchReference: botRef,
+        reply,
+      },
+      {
+        downloadDirectGif: async () => {
+          directCalls++;
+          return { status: "ok", path: outFiles[6]! };
+        },
+        resizeGif: async (_url, _out, maxWidth, square) => {
+          seenCalls.push({ fn: "resize", maxWidth, square });
+          return outFiles[5]!;
+        },
+      }
+    );
+
+    expect(directCalls).toBe(0);
+    expect(seenCalls).toEqual([
+      { fn: "image", maxWidth: 160, square: true },
+      { fn: "image", maxWidth: 160, square: false },
+      { fn: "video", maxWidth: null, square: true },
+      { fn: "resize", maxWidth: 256, square: true },
+      { fn: "resize", maxWidth: 160, square: true },
+      { fn: "resize", maxWidth: 160, square: true },
+    ]);
+    expect(replies).toEqual([
+      [{ attachment: outFiles[0]!, name: "kucing.gif" }],
+      [outFiles[1]!],
+      [outFiles[2]!],
+      [outFiles[3]!],
+      [outFiles[4]!],
+      [{ attachment: outFiles[5]!, name: "kotak.gif" }],
+    ]);
+    await unlink(outFiles[6]!).catch(() => {});
   });
 });

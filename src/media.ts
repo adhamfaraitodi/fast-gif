@@ -13,7 +13,7 @@ const FX_GIF_URL_REGEX =
 
 const ANY_HTTP_URL_REGEX = /https?:\/\/[^\s<>)"'|]+/gi;
 const TWITTER_STATUS_PATH_REGEX = /\/status(?:es)?\/(\d+)/i;
-const GIF_SIZE_FLAG_REGEX = /(?:^|\s)-(s|m|l|full)(?=\s|$)/gi;
+const GIF_COMMAND_FLAG_REGEX = /(?:^|\s)-(s|m|l|full|square)(?=\s|$)/gi;
 
 export const MAX_INPUT_DURATION_SECONDS = 25;
 export const MAX_UPLOAD_DURATION_SECONDS = 20;
@@ -53,6 +53,7 @@ export interface ParsedGifCommand {
   size: GifSizePreset;
   maxWidth: GifMaxWidth;
   hasExplicitSize: boolean;
+  square: boolean;
 }
 
 export interface TwitterMedia {
@@ -174,11 +175,17 @@ export function parseGifCommand(content: string): ParsedGifCommand {
 
   let size: GifSizePreset = "s";
   let hasExplicitSize = false;
+  let square = false;
   const withoutFlags = firstLine.replace(
-    GIF_SIZE_FLAG_REGEX,
-    (_match, flag: string) => {
-      size = flag.toLowerCase() as GifSizePreset;
-      hasExplicitSize = true;
+    GIF_COMMAND_FLAG_REGEX,
+    (_match, rawFlag: string) => {
+      const flag = rawFlag.toLowerCase();
+      if (flag === "square") {
+        square = true;
+      } else {
+        size = flag as GifSizePreset;
+        hasExplicitSize = true;
+      }
       return " ";
     }
   );
@@ -188,6 +195,7 @@ export function parseGifCommand(content: string): ParsedGifCommand {
     size,
     maxWidth: GIF_SIZE_PRESETS[size],
     hasExplicitSize,
+    square,
   };
 }
 

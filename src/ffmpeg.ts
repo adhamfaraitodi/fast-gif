@@ -65,7 +65,11 @@ function httpInputArgs(urlOrPath: string): string[] {
   return isHttpUrl(urlOrPath) ? ["-user_agent", DISCORD_CRAWLER_UA] : [];
 }
 
-function buildScalePrefix(maxWidth: GifMaxWidth): string {
+function buildScalePrefix(maxWidth: GifMaxWidth, square = false): string {
+  if (square) {
+    const side = maxWidth === null ? "min(iw\\,ih)" : String(maxWidth);
+    return `scale=${side}:${side}:flags=lanczos,`;
+  }
   return maxWidth === null ? "" : `scale=min(${maxWidth}\\,iw):-1:flags=lanczos,`;
 }
 
@@ -96,10 +100,11 @@ function runFfmpeg(
 export async function convertToGif(
   inputUrlOrPath: string,
   outputPath = tempGifPath(),
-  maxWidth: GifMaxWidth = MAX_GIF_WIDTH
+  maxWidth: GifMaxWidth = MAX_GIF_WIDTH,
+  square = false
 ): Promise<string> {
   const complexFilter =
-    `fps=10,${buildScalePrefix(maxWidth)}split[s0][s1];` +
+    `fps=10,${buildScalePrefix(maxWidth, square)}split[s0][s1];` +
     `[s0]palettegen=stats_mode=diff[p];` +
     `[s1][p]paletteuse=dither=bayer:bayer_scale=5`;
 
@@ -124,10 +129,11 @@ export async function convertToGif(
 export async function convertImageToGif(
   inputUrlOrPath: string,
   outputPath = tempGifPath(),
-  maxWidth: GifMaxWidth = MAX_GIF_WIDTH
+  maxWidth: GifMaxWidth = MAX_GIF_WIDTH,
+  square = false
 ): Promise<string> {
   const complexFilter =
-    `${buildScalePrefix(maxWidth)}split[s0][s1];` +
+    `${buildScalePrefix(maxWidth, square)}split[s0][s1];` +
     `[s0]palettegen[p];` +
     `[s1][p]paletteuse=dither=bayer:bayer_scale=5`;
 
@@ -149,10 +155,11 @@ export async function convertImageToGif(
 export async function resizeGif(
   inputUrlOrPath: string,
   outputPath = tempGifPath(),
-  maxWidth: GifMaxWidth = MAX_GIF_WIDTH
+  maxWidth: GifMaxWidth = MAX_GIF_WIDTH,
+  square = false
 ): Promise<string> {
   const complexFilter =
-    `${buildScalePrefix(maxWidth)}split[s0][s1];` +
+    `${buildScalePrefix(maxWidth, square)}split[s0][s1];` +
     `[s0]palettegen[p];` +
     `[s1][p]paletteuse=dither=bayer:bayer_scale=5:alpha_threshold=128`;
 

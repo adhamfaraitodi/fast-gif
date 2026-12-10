@@ -126,7 +126,7 @@ describe("Direct GIF Download & Size Check", () => {
   });
 });
 
-describe("FFmpeg Execution (8s Auto-Trim, Static 1-Frame GIF, Size Presets & Errors)", () => {
+describe("FFmpeg Execution (8s Auto-Trim, Static 1-Frame GIF, Size Presets, -square & Errors)", () => {
   const sampleMp4 = join(tmpdir(), `fast-gif-fixture-${process.pid}.mp4`);
   const narrowMp4 = join(tmpdir(), `fast-gif-narrow-${process.pid}.mp4`);
   const long14sMp4 = join(tmpdir(), `fast-gif-14s-${process.pid}.mp4`);
@@ -306,6 +306,44 @@ describe("FFmpeg Execution (8s Auto-Trim, Static 1-Frame GIF, Size Presets & Err
         [vidM, vidL, vidFull, vidNarrowL, imgM, imgL, imgFull, gifM, gifL, gifFull].map(
           cleanupFile
         )
+      );
+    }
+  });
+
+  test("Sprint 7: squeezes images, videos, and animated GIFs into 1:1 square dimensions (-s 160x160, -m 256x256, -l 320x320, -full min(iw,ih))", async () => {
+    const readDimensions = async (filePath: string) => {
+      const bytes = await Bun.file(filePath).bytes();
+      expect(new TextDecoder().decode(bytes.subarray(0, 6))).toBe("GIF89a");
+      return {
+        width: bytes[6]! | (bytes[7]! << 8),
+        height: bytes[8]! | (bytes[9]! << 8),
+      };
+    };
+
+    const imgS = await convertImageToGif(staticJpg, undefined, GIF_SIZE_PRESETS.s, true);
+    const imgM = await convertImageToGif(staticJpg, undefined, GIF_SIZE_PRESETS.m, true);
+    const imgL = await convertImageToGif(staticJpg, undefined, GIF_SIZE_PRESETS.l, true);
+    const imgFull = await convertImageToGif(
+      staticJpg,
+      undefined,
+      GIF_SIZE_PRESETS.full,
+      true
+    );
+    const vidS = await convertToGif(sampleMp4, undefined, GIF_SIZE_PRESETS.s, true);
+    const vidNarrowS = await convertToGif(narrowMp4, undefined, GIF_SIZE_PRESETS.s, true);
+    const gifS = await resizeGif(largeGif, undefined, GIF_SIZE_PRESETS.s, true);
+
+    try {
+      expect(await readDimensions(imgS)).toEqual({ width: 160, height: 160 });
+      expect(await readDimensions(imgM)).toEqual({ width: 256, height: 256 });
+      expect(await readDimensions(imgL)).toEqual({ width: 320, height: 320 });
+      expect(await readDimensions(imgFull)).toEqual({ width: 600, height: 600 });
+      expect(await readDimensions(vidS)).toEqual({ width: 160, height: 160 });
+      expect(await readDimensions(vidNarrowS)).toEqual({ width: 160, height: 160 });
+      expect(await readDimensions(gifS)).toEqual({ width: 160, height: 160 });
+    } finally {
+      await Promise.all(
+        [imgS, imgM, imgL, imgFull, vidS, vidNarrowS, gifS].map(cleanupFile)
       );
     }
   });

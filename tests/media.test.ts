@@ -480,72 +480,114 @@ describe("Sprint 5: Custom GIF Naming (@bot), Bot GIF Stream, Stickers & Favorit
   });
 });
 
-describe("Sprint 6: Export GIF Size Flags (-s, -m, -l, -full) & Video Byte Hardening", () => {
+describe("Sprint 6 & 7: Export GIF Size Flags (-s, -m, -l, -full), -square Flag & Video Byte Hardening", () => {
   test("defines exact size presets (160, 256, 320, null) and 6 MB video output cap", () => {
     expect(GIF_SIZE_PRESETS).toEqual({ s: 160, m: 256, l: 320, full: null });
     expect(MAX_VIDEO_GIF_BYTES).toBe(6 * 1024 * 1024);
   });
 
-  test("parseGifCommand extracts -s/-m/-l/-full flags anywhere on the line, strips them from name, and preserves hyphenated names", () => {
+  test("parseGifCommand extracts -s/-m/-l/-full and -square flags anywhere on the line, strips them from name, and preserves hyphenated names", () => {
     expect(parseGifCommand("<@777> kucing imut -l")).toEqual({
       name: "kucing_imut",
       size: "l",
       maxWidth: 320,
       hasExplicitSize: true,
+      square: false,
     });
     expect(parseGifCommand("<@&999001> -m kucing imut")).toEqual({
       name: "kucing_imut",
       size: "m",
       maxWidth: 256,
       hasExplicitSize: true,
+      square: false,
     });
     expect(parseGifCommand("<@777> kucing -FULL imut")).toEqual({
       name: "kucing_imut",
       size: "full",
       maxWidth: null,
       hasExplicitSize: true,
+      square: false,
     });
     expect(parseGifCommand("<@777> -s https://x.com/u/status/1")).toEqual({
       name: null,
       size: "s",
       maxWidth: 160,
       hasExplicitSize: true,
+      square: false,
     });
     expect(parseGifCommand("<@777> -full")).toEqual({
       name: null,
       size: "full",
       maxWidth: null,
       hasExplicitSize: true,
+      square: false,
     });
-    // Default when no flag is supplied -> 160px (-s)
+    // Default when no flag is supplied -> 160px (-s), square: false
     expect(parseGifCommand("<@777> kucing imut")).toEqual({
       name: "kucing_imut",
       size: "s",
       maxWidth: 160,
       hasExplicitSize: false,
+      square: false,
     });
-    // Multiple flags -> last flag wins, all flags stripped from name
+    // Multiple flags -> last size flag wins, all flags stripped from name
     expect(parseGifCommand("<@777> -s -m -l kucing")).toEqual({
       name: "kucing",
       size: "l",
       maxWidth: 320,
       hasExplicitSize: true,
+      square: false,
     });
-    // Hyphenated names & non-flag tokens stay untouched
-    expect(parseGifCommand("<@777> anti-full kucing-l")).toEqual({
-      name: "anti-full_kucing-l",
+    // Hyphenated names & non-flag tokens (including *-square / square-*) stay untouched
+    expect(parseGifCommand("<@777> anti-full kucing-l anti-square square-enix")).toEqual({
+      name: "anti-full_kucing-l_anti-square_square-enix",
       size: "s",
       maxWidth: 160,
       hasExplicitSize: false,
+      square: false,
     });
     expect(parseGifCommand('<@777> "kucing imut" -m')).toEqual({
       name: "kucing_imut",
       size: "m",
       maxWidth: 256,
       hasExplicitSize: true,
+      square: false,
     });
+
+    // Sprint 7: -square standalone & combined with -s / -m / -l / -full and custom names
+    expect(parseGifCommand("<@777> -square")).toEqual({
+      name: null,
+      size: "s",
+      maxWidth: 160,
+      hasExplicitSize: false,
+      square: true,
+    });
+    expect(parseGifCommand("<@777> -s -square")).toEqual({
+      name: null,
+      size: "s",
+      maxWidth: 160,
+      hasExplicitSize: true,
+      square: true,
+    });
+    expect(parseGifCommand("<@&999001> kucing lebar -SQUARE -m")).toEqual({
+      name: "kucing_lebar",
+      size: "m",
+      maxWidth: 256,
+      hasExplicitSize: true,
+      square: true,
+    });
+    expect(parseGifCommand('<@777> -full "kucing gepeng" -square')).toEqual({
+      name: "kucing_gepeng",
+      size: "full",
+      maxWidth: null,
+      hasExplicitSize: true,
+      square: true,
+    });
+
     // extractGifName stays consistent with flag stripping
     expect(extractGifName("<@777> kucing imut -l")).toBe("kucing_imut");
+    expect(extractGifName("<@777> kucing imut -s -square")).toBe("kucing_imut");
     expect(extractGifName("<@777> -full")).toBeNull();
+    expect(extractGifName("<@777> -s -square")).toBeNull();
   });
 });

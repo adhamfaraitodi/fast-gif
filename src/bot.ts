@@ -185,7 +185,8 @@ async function processAndReplyMedia(
   sourceLabel: string,
   gifName: string | null = null,
   maxWidth: GifMaxWidth = MAX_GIF_WIDTH,
-  hasExplicitSize = false
+  hasExplicitSize = false,
+  square = false
 ): Promise<void> {
   const fetchDirectGif = deps.downloadDirectGif ?? downloadDirectGif;
   const probeDuration = deps.getVideoDuration ?? getVideoDuration;
@@ -198,11 +199,10 @@ async function processAndReplyMedia(
     const results = await Promise.all(
       mediaList.map(async (media): Promise<string | null> => {
         try {
+          const isDirectGifSource =
+            media.url === media.gifUrl || /\.gif(?:$|[?#])/i.test(media.url);
           const bypassDirectGif =
-            hasExplicitSize &&
-            maxWidth !== null &&
-            media.url !== media.gifUrl &&
-            !/\.gif(?:$|[?#])/i.test(media.url);
+            square || (hasExplicitSize && maxWidth !== null && !isDirectGifSource);
 
           // Direct GIF pass-through (X GIFs, bot GIFs & <=160px Discord Favorite GIFs <= 10 MB)
           if (media.isGif && media.gifUrl && !bypassDirectGif) {
@@ -211,21 +211,17 @@ async function processAndReplyMedia(
               createdFiles.push(direct.path);
               return direct.path;
             }
-            if (
-              direct.status === "too_large" ||
-              media.url === media.gifUrl ||
-              /\.gif(?:$|[?#])/i.test(media.url)
-            ) {
+            if (direct.status === "too_large" || isDirectGifSource) {
               return null;
             }
-          } else if (media.isGif && !media.gifUrl) {
-            // User-uploaded / Sticker / >160px GIFs & WebPs / gif.fxtwitter MP4 rewrite
-            const path = await makeResizedGif(media.url, undefined, maxWidth);
+          } else if (media.isGif && (!media.gifUrl || (square && isDirectGifSource))) {
+            // User-uploaded / Sticker / >160px GIFs & WebPs / gif.fxtwitter MP4 rewrite / -square on .gif
+            const path = await makeResizedGif(media.url, undefined, maxWidth, square);
             return acceptOutputWithinLimit(path, MAX_GIF_BYTES, createdFiles);
           }
 
           if (media.isImage) {
-            const path = await makeImageGif(media.url, undefined, maxWidth);
+            const path = await makeImageGif(media.url, undefined, maxWidth, square);
             return acceptOutputWithinLimit(path, MAX_GIF_BYTES, createdFiles);
           }
 
@@ -239,7 +235,8 @@ async function processAndReplyMedia(
           const path = await (duration < 1 ? makeResizedGif : makeGif)(
             media.url,
             undefined,
-            maxWidth
+            maxWidth,
+            square
           );
           const maxOutputBytes = media.isGif ? MAX_GIF_BYTES : MAX_VIDEO_GIF_BYTES;
           return acceptOutputWithinLimit(path, maxOutputBytes, createdFiles);
@@ -289,6 +286,7 @@ export async function processMessage(
   const customGifName = command?.name ?? null;
   const gifMaxWidth: GifMaxWidth = command ? command.maxWidth : MAX_GIF_WIDTH;
   const hasExplicitSize = command?.hasExplicitSize ?? false;
+  const gifSquare = command?.square ?? false;
   let urls = extractSupportedUrls(message.content);
 
   if (mentioned) {
@@ -303,7 +301,7 @@ export async function processMessage(
       try {
         const refMsg = await message.fetchReference();
         if (botId && refMsg.author?.id === botId) {
-          if (customGifName) {
+          if (customGifName || gifSquare) {
             uploadedMedia = extractBotGifMedia(
               refMsg.attachments?.values() ?? []
             );
@@ -311,7 +309,7 @@ export async function processMessage(
           }
         } else {
           uploadedMedia = extractUserMessageMedia(refMsg, true);
-          // Reply @bot [name] [-s|-m|-l|-full] to a message holding X/TikTok/IG/FB links -> run the link extractors
+          // Reply @bot [name] [-s|-m|-l|-full] [-square] to a message holding X/TikTok/IG/FB links -> run the link extractors
           if (uploadedMedia.length === 0 && urls.length === 0) {
             urls = extractSupportedUrls(refMsg.content ?? "");
           }
@@ -330,7 +328,8 @@ export async function processMessage(
         sourceLabel,
         customGifName,
         gifMaxWidth,
-        hasExplicitSize
+        hasExplicitSize,
+        gifSquare
       );
     }
   }
@@ -358,7 +357,8 @@ export async function processMessage(
         url,
         customGifName,
         gifMaxWidth,
-        hasExplicitSize
+        hasExplicitSize,
+        gifSquare
       );
     } catch (error) {
       console.error(`[fast-gif] Failed processing ${url}:`, error);
