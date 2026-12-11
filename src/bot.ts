@@ -170,7 +170,8 @@ async function acceptOutputWithinLimit(
   createdFiles: string[]
 ): Promise<string | null> {
   createdFiles.push(path);
-  if (Bun.file(path).size > maxBytes) {
+  const size = Bun.file(path).size;
+  if (size <= 0 || size > maxBytes) {
     await cleanupFile(path);
     return null;
   }

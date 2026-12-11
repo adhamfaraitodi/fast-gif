@@ -24,9 +24,11 @@ describe("Performance Benchmarks (Sprint 6)", () => {
   const sampleStaticJpg = join(tmpdir(), `fast-gif-perf-img-${process.pid}.jpg`);
   const sampleAnimGif = join(tmpdir(), `fast-gif-perf-anim-${process.pid}.gif`);
   const sample1MbGif = new Uint8Array(1024 * 1024);
-  sample1MbGif.set([0x47, 0x49, 0x46, 0x38, 0x39, 0x61]); // GIF89a
+  sample1MbGif.set([0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 0x01, 0x00, 0x01, 0x00]); // GIF89a 1x1
+  sample1MbGif[sample1MbGif.length - 1] = 0x3b; // GIF trailer
   const sample150KbGif = new Uint8Array(150 * 1024);
-  sample150KbGif.set([0x47, 0x49, 0x46, 0x38, 0x39, 0x61]); // GIF89a
+  sample150KbGif.set([0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 0x01, 0x00, 0x01, 0x00]); // GIF89a 1x1
+  sample150KbGif[sample150KbGif.length - 1] = 0x3b; // GIF trailer
 
   let server: ReturnType<typeof Bun.serve>;
   let apiUrl = "";

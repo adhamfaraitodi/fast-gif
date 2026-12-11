@@ -31,6 +31,7 @@ export type GifSizePreset = keyof typeof GIF_SIZE_PRESETS;
 export type GifMaxWidth = number | null;
 export const MAX_GIF_BYTES = 10 * 1024 * 1024; // 10 MB Discord attachment limit
 export const MAX_VIDEO_GIF_BYTES = 6 * 1024 * 1024; // 6 MB video GIF output hardening
+export const MAX_GIF_DIMENSION = 8192; // Discord Media Proxy (Lilliput) safe dimension ceiling
 export const MAX_GIF_NAME_LENGTH = 64;
 export const MAX_FILES_PER_REPLY = 10;
 export const TIKTOK_TIMEOUT_MS = 20_000;

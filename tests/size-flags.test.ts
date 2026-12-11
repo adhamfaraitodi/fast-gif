@@ -305,13 +305,15 @@ describe("Sprint 6 & 7: @bot Export Size Flags (-s, -m, -l, -full), -square & 6 
     expect(existsSync(resizedOut)).toBe(false);
   });
 
-  test("silently skips & cleans up video GIFs > 6 MB and non-video GIFs > 10 MB while sending files within limits", async () => {
+  test("silently skips & cleans up 0-byte outputs, video GIFs > 6 MB, and non-video GIFs > 10 MB while sending files within limits", async () => {
+    const emptyOut = join(tmpdir(), `fast-gif-s8-empty-${process.pid}.gif`);
     const over6MbVideo = join(tmpdir(), `fast-gif-s6-vid-over-${process.pid}.gif`);
     const exact6MbVideo = join(tmpdir(), `fast-gif-s6-vid-ok-${process.pid}.gif`);
     const ok7MbImage = join(tmpdir(), `fast-gif-s6-img-7mb-${process.pid}.gif`);
     const over10MbImage = join(tmpdir(), `fast-gif-s6-img-over-${process.pid}.gif`);
 
     await Promise.all([
+      writeFile(emptyOut, new Uint8Array(0)),
       writeFile(over6MbVideo, new Uint8Array(MAX_VIDEO_GIF_BYTES + 1)),
       writeFile(exact6MbVideo, new Uint8Array(MAX_VIDEO_GIF_BYTES)),
       writeFile(ok7MbImage, new Uint8Array(7 * 1024 * 1024)),
@@ -322,6 +324,28 @@ describe("Sprint 6 & 7: @bot Export Size Flags (-s, -m, -l, -full), -square & 6 
     const reply = async (opts: { files: ReplyFile[] }) => {
       replies.push(opts.files);
     };
+
+    // 0. Sprint 8: 0-byte output -> skipped silently and temp file cleaned up
+    await processMessage(
+      {
+        author: { bot: false },
+        content: "<@777>",
+        client: { user: { id: "777" } },
+        attachments: [
+          {
+            url: "https://cdn.discordapp.com/attachments/1/empty.png",
+            contentType: "image/png",
+            size: 1024,
+          },
+        ],
+        reply,
+      },
+      {
+        convertImageToGif: async () => emptyOut,
+      }
+    );
+    expect(replies).toHaveLength(0);
+    expect(existsSync(emptyOut)).toBe(false);
 
     // 1. Video output > 6 MB -> skipped silently and temp file cleaned up
     await processMessage(

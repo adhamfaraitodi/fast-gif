@@ -10,11 +10,80 @@ import {
   FFPROBE_TIMEOUT_MS,
   type GifMaxWidth,
   MAX_GIF_BYTES,
+  MAX_GIF_DIMENSION,
   MAX_GIF_DURATION_SECONDS,
   MAX_GIF_WIDTH,
   USER_AGENT,
   isHttpUrl,
 } from "./media";
+
+const MIN_GIF_BYTES = 14; // 6-byte header + 7-byte Logical Screen Descriptor + 1-byte trailer (0x3B)
+const GIF_TAIL_INSPECT_BYTES = 16;
+
+function hasValidGifHeaderAndTrailer(
+  head: Uint8Array,
+  tail: Uint8Array,
+  totalBytes: number
+): boolean {
+  if (totalBytes < MIN_GIF_BYTES || head.byteLength < 10 || tail.byteLength === 0) {
+    return false;
+  }
+  // Exact GIF87a or GIF89a magic signature
+  if (
+    head[0] !== 0x47 ||
+    head[1] !== 0x49 ||
+    head[2] !== 0x46 ||
+    head[3] !== 0x38 ||
+    (head[4] !== 0x37 && head[4] !== 0x39) ||
+    head[5] !== 0x61
+  ) {
+    return false;
+  }
+  const width = head[6]! | (head[7]! << 8);
+  const height = head[8]! | (head[9]! << 8);
+  if (
+    width < 1 ||
+    height < 1 ||
+    width > MAX_GIF_DIMENSION ||
+    height > MAX_GIF_DIMENSION
+  ) {
+    return false;
+  }
+  // Last non-zero byte (allowing trailing NUL padding) must be GIF Trailer 0x3B
+  for (let i = tail.byteLength - 1; i >= 0; i--) {
+    const b = tail[i]!;
+    if (b === 0x00) continue;
+    return b === 0x3b;
+  }
+  return false;
+}
+
+/** Validates in-memory GIF bytes (GIF87a/GIF89a header, 1..8192px dimensions, and 0x3B trailer). */
+export function isValidGifBytes(bytes: Uint8Array): boolean {
+  if (bytes.byteLength < MIN_GIF_BYTES) return false;
+  const tailStart = Math.max(0, bytes.byteLength - GIF_TAIL_INSPECT_BYTES);
+  return hasValidGifHeaderAndTrailer(
+    bytes.subarray(0, 10),
+    bytes.subarray(tailStart),
+    bytes.byteLength
+  );
+}
+
+/** Validates an on-disk GIF by reading only its 10-byte header and 16-byte tail (O(1) RAM). */
+export async function isValidGifFile(filePath: string): Promise<boolean> {
+  try {
+    const file = Bun.file(filePath);
+    const size = file.size;
+    if (size < MIN_GIF_BYTES) return false;
+    const [head, tail] = await Promise.all([
+      file.slice(0, 10).bytes(),
+      file.slice(Math.max(0, size - GIF_TAIL_INSPECT_BYTES), size).bytes(),
+    ]);
+    return hasValidGifHeaderAndTrailer(head, tail, size);
+  } catch {
+    return false;
+  }
+}
 
 /** Runs at most `max` async tasks at once; the rest wait in FIFO order. */
 export function createLimiter(max: number) {
@@ -92,6 +161,10 @@ function runFfmpeg(
     if (exitCode !== 0) {
       await cleanupFile(outputPath);
       throw new Error(`${errorLabel} (${exitCode}): ${stderr.trim()}`);
+    }
+    if (!(await isValidGifFile(outputPath))) {
+      await cleanupFile(outputPath);
+      throw new Error(`${errorLabel}: invalid or empty GIF output`);
     }
     return outputPath;
   });
@@ -229,7 +302,9 @@ export async function downloadDirectGif(
     });
     if (!res.ok || !res.body) return { status: "unavailable" };
 
-    const declaredLength = Number(res.headers.get("content-length"));
+    const rawLength = res.headers.get("content-length");
+    const declaredLength =
+      rawLength !== null && rawLength.trim() !== "" ? Number(rawLength) : Number.NaN;
     if (Number.isFinite(declaredLength) && declaredLength > maxBytes) {
       await res.body.cancel();
       return { status: "too_large" };
@@ -250,7 +325,15 @@ export async function downloadDirectGif(
       chunks.push(value);
     }
 
-    if (totalBytes < 6) return { status: "unavailable" };
+    if (
+      Number.isFinite(declaredLength) &&
+      declaredLength >= 0 &&
+      totalBytes !== declaredLength
+    ) {
+      return { status: "unavailable" };
+    }
+
+    if (totalBytes < MIN_GIF_BYTES) return { status: "unavailable" };
 
     const merged = new Uint8Array(totalBytes);
     let offset = 0;
@@ -259,13 +342,7 @@ export async function downloadDirectGif(
       offset += chunk.byteLength;
     }
 
-    // Verify GIF87a / GIF89a magic header
-    if (
-      merged[0] !== 0x47 ||
-      merged[1] !== 0x49 ||
-      merged[2] !== 0x46 ||
-      merged[3] !== 0x38
-    ) {
+    if (!isValidGifBytes(merged)) {
       return { status: "unavailable" };
     }
 

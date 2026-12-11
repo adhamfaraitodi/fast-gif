@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync } from "node:fs";
 import { rm, writeFile } from "node:fs/promises";
+import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -11,9 +12,43 @@ import {
   downloadDirectGif,
   ffmpegStats,
   getVideoDuration,
+  isValidGifBytes,
+  isValidGifFile,
   resizeGif,
 } from "../src/ffmpeg";
-import { FFMPEG_CONCURRENCY, GIF_SIZE_PRESETS, isValidDuration } from "../src/media";
+import {
+  FFMPEG_CONCURRENCY,
+  GIF_SIZE_PRESETS,
+  MAX_GIF_DIMENSION,
+  isValidDuration,
+} from "../src/media";
+
+function makeMinimalGif(
+  version: "89a" | "87a" | "88a" = "89a",
+  width = 1,
+  height = 1,
+  trailer = 0x3b,
+  trailingNulls = 0
+): Uint8Array {
+  const buf = new Uint8Array(14 + trailingNulls);
+  buf.set([
+    0x47,
+    0x49,
+    0x46,
+    0x38,
+    version.charCodeAt(1),
+    version.charCodeAt(2),
+    width & 0xff,
+    (width >> 8) & 0xff,
+    height & 0xff,
+    (height >> 8) & 0xff,
+    0x00,
+    0x00,
+    0x00,
+    trailer,
+  ]);
+  return buf;
+}
 
 describe("FFmpeg Concurrency Limiter (Railway RAM guard)", () => {
   test("never runs more than N tasks at once, keeps result order, and frees the slot when a task throws", async () => {
@@ -46,16 +81,62 @@ describe("FFmpeg Concurrency Limiter (Railway RAM guard)", () => {
   });
 });
 
+describe("Sprint 8: GIF Structure Validation (Header, Dimensions & 0x3B Trailer)", () => {
+  test("accepts valid GIF89a/GIF87a (with optional trailing NUL padding) and rejects empty, truncated, bad-version, 0x0, or >8192px payloads", async () => {
+    const ok89 = makeMinimalGif("89a", 160, 120);
+    const ok87 = makeMinimalGif("87a", 1, 1);
+    const okPadded = makeMinimalGif("89a", 320, 240, 0x3b, 3);
+    const badVersion = makeMinimalGif("88a", 160, 120);
+    const zeroDim = makeMinimalGif("89a", 0, 120);
+    const overDim = makeMinimalGif("89a", MAX_GIF_DIMENSION + 1, 120);
+    const noTrailer = makeMinimalGif("89a", 160, 120, 0x00);
+    const allZeroTail = new Uint8Array(40);
+    allZeroTail.set(makeMinimalGif("89a", 160, 120, 0x3b)); // trailer pushed beyond 16-byte tail window
+
+    expect(isValidGifBytes(ok89)).toBe(true);
+    expect(isValidGifBytes(ok87)).toBe(true);
+    expect(isValidGifBytes(okPadded)).toBe(true);
+    expect(isValidGifBytes(new Uint8Array(0))).toBe(false);
+    expect(isValidGifBytes(ok89.subarray(0, 13))).toBe(false);
+    expect(isValidGifBytes(badVersion)).toBe(false);
+    expect(isValidGifBytes(zeroDim)).toBe(false);
+    expect(isValidGifBytes(overDim)).toBe(false);
+    expect(isValidGifBytes(noTrailer)).toBe(false);
+    expect(isValidGifBytes(allZeroTail)).toBe(false);
+
+    const validPath = join(tmpdir(), `fast-gif-s8-valid-${process.pid}.gif`);
+    const truncPath = join(tmpdir(), `fast-gif-s8-trunc-${process.pid}.gif`);
+    const emptyPath = join(tmpdir(), `fast-gif-s8-empty-${process.pid}.gif`);
+    await Promise.all([
+      writeFile(validPath, okPadded),
+      writeFile(truncPath, noTrailer),
+      writeFile(emptyPath, new Uint8Array(0)),
+    ]);
+    try {
+      expect(await isValidGifFile(validPath)).toBe(true);
+      expect(await isValidGifFile(truncPath)).toBe(false);
+      expect(await isValidGifFile(emptyPath)).toBe(false);
+      expect(await isValidGifFile(`${validPath}.missing`)).toBe(false);
+    } finally {
+      await Promise.all([
+        cleanupFile(validPath),
+        cleanupFile(truncPath),
+        cleanupFile(emptyPath),
+      ]);
+    }
+  });
+});
+
 describe("Direct GIF Download & Size Check", () => {
-  test("accepts GIF89a & GIF87a, aborts oversized Content-Length and chunked streams, and rejects tiny/non-GIF payloads", async () => {
-    const gif89a = new Uint8Array([
-      0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 0x01, 0x00, 0x01, 0x00,
-    ]);
-    const gif87a = new Uint8Array([
-      0x47, 0x49, 0x46, 0x38, 0x37, 0x61, 0x01, 0x00, 0x01, 0x00,
-    ]);
+  test("accepts valid GIF89a & GIF87a, aborts oversized payloads, and rejects tiny, non-GIF, truncated, or structurally invalid GIFs", async () => {
+    const gif89a = makeMinimalGif("89a", 1, 1);
+    const gif87a = makeMinimalGif("87a", 1, 1);
+    const badVersion = makeMinimalGif("88a", 1, 1);
+    const zeroDim = makeMinimalGif("89a", 0, 10);
+    const truncatedGif = makeMinimalGif("89a", 160, 120, 0x2c); // missing 0x3B trailer
     const bigGifBytes = new Uint8Array(2048);
     bigGifBytes.set(gif89a);
+    bigGifBytes[bigGifBytes.length - 1] = 0x3b;
 
     const server = Bun.serve({
       port: 0,
@@ -90,8 +171,36 @@ describe("Direct GIF Download & Size Check", () => {
             headers: { "Content-Type": "text/html" },
           });
         }
+        if (pathname === "/bad-version.gif") {
+          return new Response(badVersion, { headers: { "Content-Type": "image/gif" } });
+        }
+        if (pathname === "/zero-dim.gif") {
+          return new Response(zeroDim, { headers: { "Content-Type": "image/gif" } });
+        }
+        if (pathname === "/truncated-trailer.gif") {
+          return new Response(truncatedGif, { headers: { "Content-Type": "image/gif" } });
+        }
         return new Response("Not found", { status: 404 });
       },
+    });
+
+    // Raw TCP server declaring Content-Length: 500 but terminating after 14 bytes
+    const tcpServer = createServer((socket) => {
+      socket.once("data", () => {
+        const head =
+          "HTTP/1.1 200 OK\r\n" +
+          "Content-Type: image/gif\r\n" +
+          "Content-Length: 500\r\n" +
+          "Connection: close\r\n\r\n";
+        socket.write(head);
+        socket.end(gif89a);
+      });
+    });
+    const tcpPort = await new Promise<number>((resolve) => {
+      tcpServer.listen(0, "127.0.0.1", () => {
+        const addr = tcpServer.address();
+        resolve(typeof addr === "object" && addr ? addr.port : 0);
+      });
     });
 
     try {
@@ -117,11 +226,26 @@ describe("Direct GIF Download & Size Check", () => {
       expect(await downloadDirectGif(`${base}/not-a-gif.gif`, 1024)).toEqual({
         status: "unavailable",
       });
+      expect(await downloadDirectGif(`${base}/bad-version.gif`, 1024)).toEqual({
+        status: "unavailable",
+      });
+      expect(await downloadDirectGif(`${base}/zero-dim.gif`, 1024)).toEqual({
+        status: "unavailable",
+      });
+      expect(await downloadDirectGif(`${base}/truncated-trailer.gif`, 1024)).toEqual({
+        status: "unavailable",
+      });
+      expect(
+        await downloadDirectGif(`http://127.0.0.1:${tcpPort}/length-mismatch.gif`, 1024)
+      ).toEqual({
+        status: "unavailable",
+      });
       expect(await downloadDirectGif(`${base}/missing.gif`, 1024)).toEqual({
         status: "unavailable",
       });
     } finally {
       server.stop(true);
+      tcpServer.close();
     }
   });
 });
@@ -257,6 +381,7 @@ describe("FFmpeg Execution (8s Auto-Trim, Static 1-Frame GIF, Size Presets, -squ
     const outPath = await convertToGif(sampleMp4, expectedGif);
     expect(outPath).toBe(expectedGif);
     expect(existsSync(expectedGif)).toBe(true);
+    expect(await isValidGifFile(expectedGif)).toBe(true);
 
     const bytes = await Bun.file(expectedGif).bytes();
     const header = new TextDecoder().decode(bytes.subarray(0, 6));
