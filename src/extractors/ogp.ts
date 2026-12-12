@@ -6,7 +6,7 @@ export interface OgpMediaItem {
   slideKey?: string;
 }
 
-const STATIC_IMAGE_PATH_REGEX = /\.(?:jpe?g|png|webp|bmp|avif)$/i;
+export const STATIC_IMAGE_PATH_REGEX = /\.(?:jpe?g|png|webp|bmp|avif)$/i;
 
 /**
  * Parses Open Graph / Twitter Card media `<meta>` tags from embed-fixer HTML

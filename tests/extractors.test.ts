@@ -953,6 +953,64 @@ describe("Instagram Reels & Posts Extractor (Primary + Fallback + /share/)", () 
       postServer.stop(true);
     }
   });
+
+  test("enumerates every /p/ carousel slide via /videos/{code}/{n} (mixed photo + video, up to 20, stops at missing or repeated slide)", async () => {
+    const cdn = "https://scontent.cdninstagram.com/v";
+    const slideServer = Bun.serve({
+      port: 0,
+      fetch(req) {
+        const { pathname } = new URL(req.url);
+        const redirect = (loc: string) =>
+          new Response(null, { status: 302, headers: { Location: loc } });
+        // OGP mislabels the photo carousel as a single video (real uuinstagram behavior)
+        if (/^\/p\/[A-Z0-9]+$/.test(pathname)) {
+          return new Response(
+            `<meta property="og:video" content="/videos/X/1"/>`,
+            { headers: { "Content-Type": "text/html" } }
+          );
+        }
+        let m = pathname.match(/^\/videos\/MIXED7\/(\d+)$/);
+        if (m) {
+          const n = Number(m[1]);
+          if (n > 7) return new Response("", { status: 200 });
+          return redirect(n === 3 ? `${cdn}/t2/s3.mp4` : `${cdn}/t51/s${n}.webp?x=1`);
+        }
+        m = pathname.match(/^\/videos\/BIG25\/(\d+)$/);
+        if (m) return redirect(`${cdn}/t51/big${m[1]}.jpg`);
+        if (pathname.startsWith("/videos/REPEAT/")) return redirect(`${cdn}/t51/same.jpg`);
+        return new Response("not found", { status: 404 });
+      },
+    });
+
+    try {
+      const base = `http://127.0.0.1:${slideServer.port}`;
+      const igEndpoints = { primaryBaseUrl: base, fallbackBaseUrl: base, directReelBaseUrl: base };
+
+      // 1) 7-slide mixed carousel -> 6 photos + 1 video, stops at slide 8
+      const mixed = await fetchInstagramMedia("https://www.instagram.com/p/MIXED7", igEndpoints);
+      expect(mixed).toHaveLength(7);
+      expect(mixed[0]).toEqual({ url: `${cdn}/t51/s1.webp?x=1`, isGif: false, isImage: true });
+      expect(mixed[2]).toEqual({ url: `${cdn}/t2/s3.mp4`, isGif: false, isImage: false });
+      expect(mixed.filter((s) => s.isImage)).toHaveLength(6);
+
+      // 2) ?img_index=3 picks only that slide
+      expect(
+        await fetchInstagramMedia("https://www.instagram.com/p/MIXED7/?img_index=3", igEndpoints)
+      ).toEqual([{ url: `${cdn}/t2/s3.mp4`, isGif: false, isImage: false }]);
+
+      // 3) Capped at Instagram's 20-slide maximum
+      const big = await fetchInstagramMedia("https://www.instagram.com/p/BIG25", igEndpoints);
+      expect(big).toHaveLength(20);
+      expect(big[19]!.url).toBe(`${cdn}/t51/big20.jpg`);
+
+      // 4) Proxy repeating slide 1 for every index -> single photo, no duplicates
+      expect(
+        await fetchInstagramMedia("https://www.instagram.com/p/REPEAT", igEndpoints)
+      ).toEqual([{ url: `${cdn}/t51/same.jpg`, isGif: false, isImage: true }]);
+    } finally {
+      slideServer.stop(true);
+    }
+  });
 });
 
 describe("Facebook Reels, Videos & Share Posts Extractor (Facebed OGP + fb.watch)", () => {

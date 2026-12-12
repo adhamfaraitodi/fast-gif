@@ -1,10 +1,17 @@
 import {
   DISCORD_CRAWLER_UA,
   type InstagramEndpoints,
-  MAX_UPLOAD_ATTACHMENTS,
   type TwitterMedia,
 } from "../media";
-import { parseOgpMediaMeta, resolveMediaRedirect } from "./ogp";
+import {
+  parseOgpMediaMeta,
+  resolveMediaRedirect,
+  STATIC_IMAGE_PATH_REGEX,
+} from "./ogp";
+
+// Instagram caps carousels at 20 slides
+export const IG_MAX_CAROUSEL_SLIDES = 20;
+const IG_SLIDE_PROBE_BATCH = 5;
 
 const IG_SHARE_PATH_REGEX = /^\/share\/(?:reels?|p)\/[A-Za-z0-9_-]+/i;
 const IG_POST_PATH_REGEX =
@@ -42,6 +49,47 @@ async function parseInstagramTarget(igUrl: string): Promise<InstagramTarget | nu
   } catch {
     return null;
   }
+}
+
+function toSlideMedia(resolvedUrl: string): TwitterMedia {
+  const isImage = STATIC_IMAGE_PATH_REGEX.test(new URL(resolvedUrl).pathname);
+  return { url: resolvedUrl, isGif: false, isImage };
+}
+
+/**
+ * Enumerates carousel slides via InstaFix `/videos/{code}/{n}` (302 -> CDN `.mp4`
+ * for video slides, `.jpg`/`.webp` for photo slides). Probes in parallel batches
+ * and stops at the first missing or repeated slide.
+ */
+async function enumerateInstagramSlides(
+  base: string,
+  code: string,
+  imgIndex?: number
+): Promise<TwitterMedia[]> {
+  const probe = (n: number) =>
+    resolveMediaRedirect(`${base}/videos/${code}/${n}`, IG_BLOCKED_HOST_REGEX);
+
+  if (imgIndex !== undefined) {
+    const picked = await probe(imgIndex);
+    return picked ? [toSlideMedia(picked)] : [];
+  }
+
+  const slides: TwitterMedia[] = [];
+  const seenPaths = new Set<string>();
+  for (let start = 1; start <= IG_MAX_CAROUSEL_SLIDES; start += IG_SLIDE_PROBE_BATCH) {
+    const end = Math.min(start + IG_SLIDE_PROBE_BATCH - 1, IG_MAX_CAROUSEL_SLIDES);
+    const batch = await Promise.all(
+      Array.from({ length: end - start + 1 }, (_, i) => probe(start + i))
+    );
+    for (const resolved of batch) {
+      // Some proxies ignore the slide index and repeat slide 1
+      const path = resolved ? new URL(resolved).pathname : null;
+      if (!resolved || !path || seenPaths.has(path)) return slides;
+      seenPaths.add(path);
+      slides.push(toSlideMedia(resolved));
+    }
+  }
+  return slides;
 }
 
 export async function fetchInstagramMedia(
@@ -86,8 +134,19 @@ export async function fetchInstagramMedia(
     return [];
   }
 
-  // /p/{code}: inspect InstaFix OGP tags (single photo, multi-slide carousel, & video posts)
   const postBases = [...new Set([primaryBase, fallbackBase])];
+
+  // /p/{code} carousel: enumerate every slide (InstaFix OGP only exposes slide 1)
+  let singleSlide: TwitterMedia[] = [];
+  for (const base of postBases) {
+    const slides = await enumerateInstagramSlides(base, target.code, target.imgIndex);
+    if (slides.length > 1 || (target.imgIndex !== undefined && slides.length === 1)) {
+      return slides;
+    }
+    if (slides.length === 1 && singleSlide.length === 0) singleSlide = slides;
+  }
+
+  // /p/{code}: inspect InstaFix OGP tags (single photo, multi-slide carousel, & video posts)
   let sawUnresolvedVideo = false;
   for (const base of postBases) {
     try {
@@ -108,7 +167,7 @@ export async function fetchInstagramMedia(
         const picked = items[target.imgIndex - 1];
         items = picked ? [picked] : items.slice(0, 1);
       } else {
-        items = items.slice(0, MAX_UPLOAD_ATTACHMENTS);
+        items = items.slice(0, IG_MAX_CAROUSEL_SLIDES);
       }
 
       const baseHost = new URL(base).hostname.toLowerCase();
@@ -148,7 +207,8 @@ export async function fetchInstagramMedia(
     }
   }
 
-  return [];
+  // Single photo post mislabeled as video by InstaFix OGP
+  return singleSlide;
 }
 
 export const fetchInstagramReelMedia = fetchInstagramMedia;
